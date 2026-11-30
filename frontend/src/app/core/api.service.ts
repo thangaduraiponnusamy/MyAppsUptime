@@ -1,7 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import {
-  AdminDefaults, AlertEvent, AuditEvent, AuditFilter, BlockedIp, Channel, DashboardData, DatabaseInfo, ExportData, FailedLogin, GeneralSettings, Heartbeat, Incident, LockedAccount, LoginEvent, Maintenance, Monitor, MonitorInput,
+  AdminDefaults, AlertEvent, Auth0Settings, AuditEvent, AuditFilter, BlockedIp, Channel, DashboardData, DatabaseInfo, ExportData, FailedLogin, GeneralSettings, Heartbeat, Incident, LockedAccount, LoginEvent, Maintenance, Monitor, MonitorInput,
   Probe, Project, PublicStatus, ServerSettings, SessionInfo, SmtpSettings, Stats, StatusPage, Summary, Tenant, TenantCreate, User,
 } from './models';
 
@@ -118,6 +118,8 @@ export class ApiService {
   smtp() { return this.http.get<SmtpSettings>(`${this.base}/settings/smtp`); }
   saveSmtp(body: SmtpSettings) { return this.http.put<SmtpSettings>(`${this.base}/settings/smtp`, body); }
   testSmtp(to: string) { return this.http.post<{ sent: boolean }>(`${this.base}/settings/smtp/test`, { to }); }
+  auth0() { return this.http.get<Auth0Settings>(`${this.base}/settings/auth0`); }
+  saveAuth0(body: Auth0Settings) { return this.http.put<Auth0Settings>(`${this.base}/settings/auth0`, body); }
   database() { return this.http.get<DatabaseInfo>(`${this.base}/settings/database`); }
   shrinkDatabase() { return this.http.post<DatabaseInfo>(`${this.base}/settings/database/shrink`, {}); }
   clearStats() { return this.http.post<DatabaseInfo>(`${this.base}/settings/database/clear-stats`, {}); }

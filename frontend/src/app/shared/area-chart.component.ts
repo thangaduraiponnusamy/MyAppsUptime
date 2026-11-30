@@ -10,12 +10,12 @@ const H = 180;
     <svg [attr.viewBox]="'0 0 ' + W + ' ' + H" preserveAspectRatio="none" class="area-chart">
       <defs>
         <linearGradient [attr.id]="gid" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#6366f1" stop-opacity=".28" />
-          <stop offset="1" stop-color="#6366f1" stop-opacity="0" />
+          <stop offset="0" style="stop-color: var(--primary)" stop-opacity=".22" />
+          <stop offset="1" style="stop-color: var(--primary)" stop-opacity="0" />
         </linearGradient>
         <linearGradient [attr.id]="gid + 's'" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stop-color="#6366f1" />
-          <stop offset="1" stop-color="#06b6d4" />
+          <stop offset="0" style="stop-color: var(--primary)" />
+          <stop offset="1" style="stop-color: var(--primary-2)" />
         </linearGradient>
       </defs>
       @for (y of grid; track y) { <line x1="0" [attr.x2]="W" [attr.y1]="y" [attr.y2]="y" class="grid" /> }

@@ -8,6 +8,8 @@ DEFAULTS = {
     "general": {"app_url": "", "timezone": "", "refresh_sec": 5, "retention_value": 1, "retention_unit": "years",
                 "down_after_checks": 3, "expiry_warn_days": [30, 14, 7], "domain_expiry": True, "audit_keep_days": 365},
     "smtp": {"host": "", "port": 587, "security": "starttls", "username": "", "password": "", "from_addr": ""},
+    # per tenant single sign-on
+    "auth0": {"enabled": False, "domain": "", "client_id": "", "client_secret": "", "connection": "", "label": ""},
     # whole server; stored in the admin tenant only
     "server": {"backup_enabled": True, "backup_keep_days": 7, "dns_cache": True,
                "allow_private_targets": False, "allowed_cidrs": []},
@@ -16,7 +18,7 @@ DEFAULTS = {
 UNIT_DAYS = {"days": 1, "months": 30, "years": 365}
 
 # Setting fields stored encrypted
-SECRETS = {"smtp": ("password",)}
+SECRETS = {"smtp": ("password",), "auth0": ("client_secret",)}
 
 
 def retention_days(general: dict) -> int:

@@ -2,11 +2,11 @@ import { Component, computed, input } from '@angular/core';
 import { Timings } from '../core/models';
 
 const PHASES: { key: keyof Timings; label: string; color: string }[] = [
-  { key: 'dns', label: 'DNS', color: '#8b5cf6' },
-  { key: 'connect', label: 'TCP', color: '#f59e0b' },
-  { key: 'tls', label: 'TLS', color: '#ec4899' },
-  { key: 'ttfb', label: 'TTFB', color: '#3b82f6' },
-  { key: 'download', label: 'Download', color: '#10b981' },
+  { key: 'dns', label: 'DNS', color: 'var(--t-dns, #8b5cf6)' },
+  { key: 'connect', label: 'TCP', color: 'var(--t-tcp, #f59e0b)' },
+  { key: 'tls', label: 'TLS', color: 'var(--t-tls, #ec4899)' },
+  { key: 'ttfb', label: 'TTFB', color: 'var(--t-ttfb, #3b82f6)' },
+  { key: 'download', label: 'Download', color: 'var(--t-dl, #10b981)' },
 ];
 
 /** One line of text, e.g. "DNS 3 ms, TCP 12 ms, TTFB 80 ms, total 98 ms". */

@@ -333,6 +333,18 @@ export interface SmtpSettings {
   has_password?: boolean;
 }
 
+export interface Auth0Settings {
+  enabled: boolean;
+  domain: string;
+  client_id: string;
+  client_secret?: string | null;
+  connection: string;
+  label: string;
+  has_secret?: boolean;
+  callback_url?: string;
+  login_url?: string;
+}
+
 export interface Maintenance {
   id?: number;
   title: string;

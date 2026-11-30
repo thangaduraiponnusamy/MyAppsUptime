@@ -34,6 +34,7 @@ Python (FastAPI) backend + Angular frontend, shipped as **one Docker image**.
 | Status page: custom domain, logo, incident notes | Yes | Yes |
 | Shrink database, clear statistics, DNS cache | Yes | Yes |
 | Light and dark theme | Yes | Yes |
+| **Single sign-on with Auth0**, set per tenant | No | Yes |
 | REST API with OpenAPI docs | Limited | Yes (`/docs`) |
 | **Private locations** (probe in your home/office LAN) | No | Yes |
 | Docker container status | Yes | Yes |
@@ -62,6 +63,7 @@ Data is stored in the `myappsuptime-data` Docker volume.
 | Projects | Projects, their members and how they send alerts |
 | Users | Add users, set role, projects or single services, how they get alerts, reset a password |
 | Security | Your account, password, how you get alerts (Email, Telegram, ...), active sessions. Members also see their own sign-ins |
+| Sign-in (Auth0) | Admins: let users of this tenant sign in with Auth0 |
 | Audit log | Admins: every sign-in and every change. Search, filter by type and time, CSV export |
 | Backup | Export and import as JSON |
 | About | Version and GitHub link |
@@ -162,6 +164,27 @@ python -m app.reset_password admin 'NewPassword123'
 ```
 
 In Docker: `docker exec -it myappsuptime python -m app.reset_password admin 'NewPassword123'`
+
+**Single sign-on (Auth0)**
+
+Each tenant can turn on Auth0 on its own. User name and password sign-in keeps working.
+
+1. In Auth0, create a Regular Web Application.
+2. In MyAppsUptime, open Settings > Sign-in (Auth0). Copy the Allowed Callback URL shown there into the Auth0 application.
+3. Enter the Auth0 domain, client ID and client secret, tick "Turn on sign-in with Auth0" and save. Optional: a connection (to skip the Auth0 chooser) and the button text.
+4. Share the sign-in link shown on the page (`/login?org=<tenant>`). Users can also click "Sign in with single sign-on" and type the organization ID.
+
+- A user signs in only when their verified Auth0 email matches the email of exactly one active user in that tenant. Add the user in Settings > Users first.
+- The client secret is stored encrypted and never shown again.
+- Set the app URL (Settings > General) so the callback URL uses your public address.
+
+**Look**
+
+- Light theme: off-white background, deep navy text, petrol accents (`#007993`).
+- Dark theme: dark blue background, white text, teal accents (`#00cccc`).
+- Fonts: Inter for text, JetBrains Mono for labels, table headers and buttons.
+- Switch theme from the user menu at the bottom of the sidebar. The choice is kept in the browser.
+- All colours are CSS variables at the end of `frontend/src/styles.css`.
 
 **Upgrading** keeps your data. On start, every database (main and each tenant) is updated:
 

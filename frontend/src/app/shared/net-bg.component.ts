@@ -88,13 +88,17 @@ export class NetBgComponent implements AfterViewInit, OnDestroy {
     const near = this.dots.filter((b) => b !== a && Math.hypot(a.x - b.x, a.y - b.y) < LINK);
     if (!near.length) return;
     const b = near[Math.floor(Math.random() * near.length)];
-    this.sparks.push({ a, b, p: 0, speed: 0.012 + Math.random() * 0.012, c: Math.random() < 0.5 ? '6, 182, 212' : '99, 102, 241' });
+    this.sparks.push({ a, b, p: 0, speed: 0.012 + Math.random() * 0.012, c: Math.random() < 0.5 ? this.accent()[0] : this.accent()[1] });
+  }
+
+  private accent(): [string, string] {
+    return this.theme.theme() === 'dark' ? ['0, 229, 170', '0, 204, 204'] : ['0, 204, 204', '0, 121, 147'];
   }
 
   private draw(t: number): void {
     const ctx = this.canvas().nativeElement.getContext('2d')!;
     const dark = this.theme.theme() === 'dark';
-    const rgb = dark ? '148, 163, 184' : '71, 85, 105';
+    const rgb = dark ? '148, 163, 184' : '94, 94, 116';
     const base = dark ? 0.22 : 0.16;
     // Stronger towards the left/right edges, lighter in the middle where content is
     const edge = (x: number) => 0.2 + 0.8 * Math.min(1, Math.abs(x - this.w / 2) / (this.w / 2) * 1.25);
@@ -123,7 +127,7 @@ export class NetBgComponent implements AfterViewInit, OnDestroy {
         continue;
       }
       const pulse = 0.5 + 0.5 * Math.sin(t / 500 + d.phase);
-      this.light(ctx, d.x, d.y, d.phase > Math.PI ? '6, 182, 212' : '99, 102, 241', 0.9, (0.35 + pulse * 0.65) * k);
+      this.light(ctx, d.x, d.y, d.phase > Math.PI ? this.accent()[0] : this.accent()[1], 0.9, (0.35 + pulse * 0.65) * k);
     }
     for (const s of this.sparks) {
       const x = s.a.x + (s.b.x - s.a.x) * s.p;

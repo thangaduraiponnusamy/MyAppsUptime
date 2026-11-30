@@ -22,6 +22,7 @@ import { BackupSettingsComponent } from './pages/settings/backup.component';
 import { AboutSettingsComponent } from './pages/settings/about.component';
 import { TenantSettingsComponent } from './pages/settings/tenants.component';
 import { LocationSettingsComponent } from './pages/settings/locations.component';
+import { SignInSettingsComponent } from './pages/settings/sign-in.component';
 
 export const routes: Routes = [
   { path: 'status/:slug', component: PublicStatusComponent },
@@ -55,6 +56,7 @@ export const routes: Routes = [
           { path: 'locations', component: LocationSettingsComponent, canActivate: [adminGuard], title: 'Private locations - MyAppsUptime' },
           { path: 'tenants', component: TenantSettingsComponent, canActivate: [superGuard], title: 'Tenants - MyAppsUptime' },
           { path: 'security', component: SecuritySettingsComponent, title: 'Security - MyAppsUptime' },
+          { path: 'sign-in', component: SignInSettingsComponent, canActivate: [adminGuard], title: 'Sign-in - MyAppsUptime' },
           { path: 'audit', component: AuditSettingsComponent, canActivate: [adminGuard], title: 'Audit log - MyAppsUptime' },
           { path: 'backup', component: BackupSettingsComponent, canActivate: [adminGuard], title: 'Backup - MyAppsUptime' },
           { path: 'about', component: AboutSettingsComponent, title: 'About - MyAppsUptime' },

@@ -656,6 +656,34 @@ class SmtpTestIn(BaseModel):
     to: str = Field(pattern=EMAIL_PATTERN, max_length=200)
 
 
+class Auth0Settings(BaseModel):
+    enabled: bool = False
+    domain: str = Field(default="", max_length=200)
+    client_id: str = Field(default="", max_length=200, pattern=r"^[A-Za-z0-9_-]*$")
+    client_secret: str | None = Field(default=None, max_length=500)  # None keeps the saved secret
+    connection: str = Field(default="", max_length=100, pattern=r"^[A-Za-z0-9_-]*$")
+    label: str = Field(default="", max_length=60)
+
+    @field_validator("domain")
+    @classmethod
+    def check_domain(cls, value: str) -> str:
+        value = value.strip().lower().removeprefix("https://").rstrip("/")
+        if value and not DOMAIN_PATTERN.match(value):
+            raise ValueError("must be the Auth0 domain, for example my-team.eu.auth0.com")
+        return value
+
+
+class Auth0Out(BaseModel):
+    enabled: bool
+    domain: str
+    client_id: str
+    connection: str
+    label: str
+    has_secret: bool
+    callback_url: str
+    login_url: str
+
+
 class ServerSettings(BaseModel):
     backup_enabled: bool = True
     backup_keep_days: int = Field(default=7, ge=1, le=90)

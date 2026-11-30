@@ -967,6 +967,8 @@ label.check input { width: auto; }
 .auth-error { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--down-soft); color: var(--down); font-size: 13px; }
 .auth-ok { padding: 12px 14px; border-radius: 10px; background: var(--up-soft); color: var(--up); font-size: 13.5px; }
 .auth-foot { margin: 18px 0 0; text-align: center; font-size: 13px; }
+.auth-or { display: flex; align-items: center; gap: 12px; margin: 14px 0 6px; color: var(--muted); font-size: 12px; }
+.auth-or::before, .auth-or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 @media (max-width: 900px) {
   .auth-page { grid-template-columns: 1fr; }
   .auth-brand { display: none; }
@@ -1205,4 +1207,147 @@ app-select.bare .ms-box { border: none; background: transparent; padding: 6px 4p
   .evt-list:not(.full) .evt > .num { grid-column: 1; padding-left: 36px; font-size: 12px; }
   .evt-list:not(.full) .evt > :nth-child(2) { grid-row: 1; grid-column: 2; }
   .mrow .m-project { display: none; }
+}
+
+/* ==========================================================================
+   MyDevOps theme (preview). Dark mode keeps the original backgrounds.
+   Remove this block to go back to the original look.
+   ========================================================================== */
+:root {
+  --bg: #f3f3f0; --surface: #ffffff; --surface-2: #f7f7f5; --border: #dcdce3; --text: #000028; --muted: #5e5e74;
+  --primary: #007993; --primary-2: #009999; --primary-soft: #d9eff2; --on-primary: #ffffff; --link: #006b82;
+  --gradient: linear-gradient(135deg, #007993, #009999);
+  --up: #01893a; --down: #d72339; --degraded: #c26500; --maintenance: #0057c6; --paused: #66667e; --pending: #7a5af8;
+  --up-soft: #dff2e6; --down-soft: #fbe4e7; --degraded-soft: #fff0d9; --maintenance-soft: #e1ecfb;
+  --side: #ffffff; --side-active: rgba(0, 121, 147, .10); --side-active-text: #006b82;
+  --shadow: 0 1px 2px rgba(0, 0, 40, .05), 0 4px 14px rgba(0, 0, 40, .04);
+  --radius: 12px;
+  --font-sans: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "SF Mono", Consolas, ui-monospace, Menlo, monospace;
+  --t-dns: #7d8099; --t-tcp: #009999; --t-tls: #c26500; --t-ttfb: #007993; --t-dl: #01893a;
+
+  &[data-theme="dark"] {
+    --bg: #0a0f1e; --surface: #111829; --surface-2: #18223a; --border: #233050; --side: #111829;
+    --text: #ffffff; --muted: #9a9ab0;
+    --primary: #00cccc; --primary-2: #00e5aa; --primary-soft: rgba(0, 204, 204, .14); --on-primary: #000028; --link: #00cccc;
+    --gradient: linear-gradient(135deg, #00cccc, #00e5aa);
+    --up: #01d65a; --down: #ff2640; --degraded: #ffb000; --maintenance: #4da3ff; --paused: #9a9ab0; --pending: #b59cff;
+    --up-soft: rgba(1, 214, 90, .13); --down-soft: rgba(255, 38, 64, .14); --degraded-soft: rgba(255, 176, 0, .13); --maintenance-soft: rgba(77, 163, 255, .13);
+    --side-active: rgba(0, 204, 204, .12); --side-active-text: #00cccc;
+    --shadow: 0 8px 24px rgba(0, 0, 0, .35);
+    --t-dns: #9a9ab0; --t-tcp: #00e5aa; --t-tls: #ffb000; --t-ttfb: #00cccc; --t-dl: #01d65a;
+  }
+  &[data-theme="dark"] .sb-pill { color: #000028; }
+
+body { font-family: var(--font-sans); color: var(--text); }
+.mono, code, pre, .cd-type b { font-family: var(--font-mono); }
+h1 { font-weight: 700; letter-spacing: -.01em; }
+h2, h3 { font-weight: 650; }
+
+/* labels in mono caps, like MyDevOps */
+.nav-caption, th, .wordmark .tagline, .type-badge, .kpi-head, .kpi .lbl, .field-label, .count-badge,
+main table:not(.keep) td::before {
+  font-family: var(--font-mono); text-transform: uppercase; letter-spacing: .12em; font-size: 10.5px; font-weight: 600;
+}
+th { color: var(--muted); background: var(--surface-2); }
+
+/* sidebar */
+.side { background: var(--side); }
+.nav-link { font-weight: 500; border-radius: 8px; margin: 0 10px; padding: 8px 12px; gap: 12px; }
+.nav-link svg { width: 18px; height: 18px; }
+.nav-link:hover { background: var(--side-active); }
+.nav-link.active { background: var(--side-active); color: var(--side-active-text); font-weight: 600; }
+.nav-link.active::before { left: -10px; top: 7px; bottom: 7px; border-radius: 0 3px 3px 0; background: var(--primary); }
+.collapsed .nav-link { margin: 0 8px; }
+.collapsed .nav-link.active::before { left: -8px; }
+.logo-mark { filter: none; }
+.logo-mark:hover { filter: none; }
+.logo-mark stop:first-child { stop-color: #007993; }
+.logo-mark stop:last-child { stop-color: #00cccc; }
+.wordmark .uptime { background: linear-gradient(90deg, var(--primary), var(--primary-2)); -webkit-background-clip: text; background-clip: text; }
+
+/* buttons: pill, mono caps */
+.btn { border-radius: 10px; font: 600 11.5px/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; padding: 9px 16px; }
+.btn.sm { font-size: 10.5px; padding: 6px 12px; }
+.btn.primary, .icon-btn.primary { background: var(--primary); border: 1px solid var(--primary); color: var(--on-primary); box-shadow: none; }
+.btn.primary:hover { color: var(--on-primary); filter: brightness(1.08); }
+.btn.block { padding: 12px 16px; }
+.chip.active { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.pw-toggle { font-family: var(--font-mono); text-transform: uppercase; font-size: 10.5px; letter-spacing: .08em; }
+
+/* pills and tags */
+.pill { font: 600 10.5px/1.6 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; padding: 2px 9px; }
+.tag { font-family: var(--font-mono); border-radius: 6px; background: var(--primary-soft); color: var(--primary); }
+
+/* cards, inputs, charts */
+.card, .sp-card, .sp-banner, .auth-card { border-radius: var(--radius); }
+input, select, textarea { border-radius: 8px; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary-soft); border-color: var(--primary); }
+.kpi-card { --glow: var(--primary-soft); }
+.kpi-value, .kpi .val, .sp-uptime { font-variant-numeric: tabular-nums; }
+.tone-indigo { --g: linear-gradient(135deg, #00566a 0%, #007993 55%, #009999 100%); --sh: rgba(0, 121, 147, .45); }
+.tone-ocean { --g: linear-gradient(135deg, #000028 0%, #0f0f3a 50%, #007993 100%); --sh: rgba(0, 0, 40, .45); }
+.st-ico.indigo, .ico.primary, .empty-state.tint-indigo .empty-ico { background: var(--primary-soft); color: var(--primary); }
+.empty-state.tint-indigo { background: linear-gradient(120deg, var(--primary-soft), transparent 80%); }
+.chart .area { fill: var(--primary-soft); }
+.sp { background: radial-gradient(1100px 380px at 50% -120px, var(--primary-soft), transparent 70%); }
+
+/* sign-in page */
+.auth-brand { background: radial-gradient(circle at 15% 15%, rgba(0, 204, 204, .16), transparent 45%), #000028; }
+.auth-brand::after { border-color: rgba(0, 204, 204, .06); }
+.auth-brand .wordmark .uptime { background: linear-gradient(90deg, #00cccc, #00e5aa); -webkit-background-clip: text; background-clip: text; }
+.auth-pitch li svg { color: #00cccc; }
+.auth-card h2 { font-weight: 700; }
+
+/* sidebar bottom: theme colour, original shapes */
+.avatar { background: var(--primary); color: var(--on-primary); box-shadow: none; font-weight: 700; }
+
+/* card header icons: flat soft tint instead of gradients */
+.head-ico { background: var(--primary-soft); color: var(--primary); box-shadow: none; }
+.head-ico.tone-rose { background: var(--down-soft); color: var(--down); }
+.head-ico.tone-emerald { background: var(--up-soft); color: var(--up); }
+.head-ico.tone-amber { background: var(--degraded-soft); color: var(--degraded); }
+
+/* KPI and panels: flat, thin accent bar on the left like MyDevOps */
+.kpi-card { --glow: transparent; border-radius: var(--radius); }
+.kpi-card:hover, .panel:hover { transform: none; box-shadow: var(--shadow); }
+.kpi-card::before { width: 3px; height: auto; inset: 0 auto 0 0; border-radius: 0; background: var(--primary); }
+.kpi-card.glow-up::before { background: var(--up); }
+.kpi-card.glow-down::before { background: var(--down); }
+.kpi-card.glow-info::before { background: var(--maintenance); }
+.panel, .dash-row > .card { border-radius: var(--radius); }
+.m-project { background: var(--primary-soft); color: var(--primary); font-family: var(--font-mono); }
+
+/* status donut: flat status colours, no glossy shading */
+.sb-donut { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+.sb-center { box-shadow: 0 0 0 1px var(--border); }
+.sb-center b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sb-arc { stroke: var(--paused); }
+.sb-arc.up { stroke: var(--up); }
+.sb-arc.down { stroke: var(--down); }
+.sb-arc.blocked { stroke: #c2410c; }
+.sb-arc.degraded { stroke: var(--degraded); }
+.sb-arc.maintenance { stroke: var(--maintenance); }
+.sb-pill { font: 600 10.5px/1.6 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; box-shadow: none; }
+.sb-pill b { font-size: 13px; }
+.sb-badge, .sb-center em { font-family: var(--font-mono); text-transform: uppercase; letter-spacing: .06em; font-size: 10.5px; }
+
+/* status map: softer glow in the status colour */
+.smap-node .core.up { filter: drop-shadow(0 0 4px var(--up)); }
+.smap-node .core.down { filter: drop-shadow(0 0 4px var(--down)); }
+.smap-node .core.blocked { filter: drop-shadow(0 0 4px #c2410c); }
+.smap-node .core.degraded { filter: drop-shadow(0 0 4px var(--degraded)); }
+.smap-node .root-ico { stroke: var(--on-primary); }
+
+/* text on primary follows the theme (dark text on bright teal in dark mode) */
+.project-pick.active, .project-pick.active select, .ms-count,
+.project-pick.active app-multi-select .ms-box, .project-pick.active app-multi-select .ms-caret,
+.project-pick.active app-select .ms-box, .project-pick.active app-select .ms-caret { color: var(--on-primary); }
+.st-ico.ocean { background: var(--primary-soft); color: var(--primary); }
+input[type="file"]::file-selector-button {
+  margin-right: 10px; padding: 7px 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); cursor: pointer;
+  font: 600 10.5px/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: .08em;
+}
+input[type="file"]::file-selector-button:hover { border-color: var(--primary); color: var(--primary); }
 }

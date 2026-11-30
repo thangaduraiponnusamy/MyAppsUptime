@@ -2,8 +2,11 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { errorText } from '../core/api.service';
-import { AuthService } from '../core/auth.service';
+import { AuthService, SsoInfo } from '../core/auth.service';
 import { AuthLayoutComponent } from '../shared/auth-layout.component';
+
+// Last organization used for single sign-on, so its button shows next time
+const ORG_KEY = 'ssoOrg';
 
 @Component({
   selector: 'app-login',
@@ -26,6 +29,22 @@ import { AuthLayoutComponent } from '../shared/auth-layout.component';
             {{ busy() ? 'Signing in...' : 'Sign in' }}
           </button>
         </form>
+        @if (ssoInfo(); as s) {
+          <div class="auth-or"><span>or</span></div>
+          <a class="btn block" [href]="ssoHref(org)">{{ s.label }}</a>
+          <p class="auth-foot muted">{{ s.tenant_name }} &middot; <a class="link" (click)="switchMode('sso')" tabindex="0">Other organization</a></p>
+        } @else {
+          <p class="auth-foot"><a class="link" (click)="switchMode('sso')" tabindex="0">Sign in with single sign-on</a></p>
+        }
+      </app-auth-layout>
+    } @else if (mode() === 'sso') {
+      <app-auth-layout heading="Single sign-on" sub="Enter the organization ID from your admin.">
+        <form class="auth-form" (ngSubmit)="startSso()">
+          <label>Organization ID <input name="o" [(ngModel)]="org" autocomplete="organization" required autofocus /></label>
+          @if (error()) { <p class="auth-error">{{ error() }}</p> }
+          <button class="btn primary block" [disabled]="busy() || !org.trim()">Continue</button>
+        </form>
+        <p class="auth-foot"><a class="link" (click)="switchMode('login')" tabindex="0">Back to sign in</a></p>
       </app-auth-layout>
     } @else {
       <app-auth-layout heading="Reset password" sub="Enter your user name or email address.">
@@ -56,9 +75,11 @@ export class LoginComponent {
   private auth = inject(AuthService);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
-  mode = signal<'login' | 'forgot'>('login');
+  mode = signal<'login' | 'forgot' | 'sso'>('login');
   username = '';
   password = '';
+  org = '';
+  ssoInfo = signal<SsoInfo | null>(null);
   show = signal(false);
   busy = signal(false);
   error = signal('');
@@ -67,9 +88,61 @@ export class LoginComponent {
 
   constructor() {
     this.auth.options().subscribe((o) => this.emailReset.set(o.email_reset));
+    const params = this.route.snapshot.queryParamMap;
+    this.org = (params.get('org') ?? localStorage.getItem(ORG_KEY) ?? '').trim().toLowerCase();
+    if (params.get('sso_error')) this.error.set(params.get('sso_error')!);
+    if (this.org) this.loadSso(this.org);
+    const token = new URLSearchParams(window.location.hash.slice(1)).get('sso');
+    if (token) {
+      // Remove the token from the address bar and history right away
+      history.replaceState(null, '', '/login');
+      this.busy.set(true);
+      this.auth.useSsoToken(token).subscribe({
+        next: (me) => this.router.navigateByUrl(me.must_change_password ? '/change-password' : '/'),
+        error: (e) => {
+          this.busy.set(false);
+          this.error.set(errorText(e));
+        },
+      });
+    }
   }
 
-  switchMode(mode: 'login' | 'forgot'): void {
+  ssoHref(org: string): string {
+    return '/api/auth/sso/login?' + new URLSearchParams({ org });
+  }
+
+  private loadSso(org: string): void {
+    this.auth.sso(org).subscribe({
+      next: (s) => {
+        this.ssoInfo.set(s.enabled ? s : null);
+        if (s.enabled) localStorage.setItem(ORG_KEY, org);
+      },
+      error: () => this.ssoInfo.set(null),
+    });
+  }
+
+  startSso(): void {
+    const org = this.org.trim().toLowerCase();
+    this.busy.set(true);
+    this.error.set('');
+    this.auth.sso(org).subscribe({
+      next: (s) => {
+        if (!s.enabled) {
+          this.busy.set(false);
+          this.error.set('Single sign-on is not set up for this organization.');
+          return;
+        }
+        localStorage.setItem(ORG_KEY, org);
+        window.location.assign(this.ssoHref(org));
+      },
+      error: (e) => {
+        this.busy.set(false);
+        this.error.set(errorText(e));
+      },
+    });
+  }
+
+  switchMode(mode: 'login' | 'forgot' | 'sso'): void {
     this.mode.set(mode);
     this.error.set('');
     this.sent.set(false);

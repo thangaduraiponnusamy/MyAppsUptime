@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 
-from . import actions, admin_api, api, dnscache, login_guard, probes, push, tenancy, tenants_api
+from . import actions, admin_api, api, dnscache, login_guard, probes, push, sso, tenancy, tenants_api
 from .audit import audit
 from .auth import ensure_default_admin
 from .config import APP_VERSION, get_setting
@@ -85,6 +85,8 @@ async def security_headers(request: Request, call_next):
         headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response
 
+app.include_router(sso.auth)
+app.include_router(sso.admin, dependencies=[Depends(audit)])
 app.include_router(admin_api.auth, dependencies=[Depends(audit)])
 app.include_router(admin_api.admin, dependencies=[Depends(audit)])
 app.include_router(tenants_api.router, dependencies=[Depends(audit)])

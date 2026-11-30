@@ -14,6 +14,12 @@ export interface AuthOptions {
   refresh_sec: number;
 }
 
+export interface SsoInfo {
+  enabled: boolean;
+  label?: string;
+  tenant_name?: string;
+}
+
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private http = inject(HttpClient);
@@ -48,6 +54,27 @@ export class AuthService {
         localStorage.removeItem(TENANT_KEY);
         this.user.set(me);
         this.signIns.update((n) => n + 1);
+      }),
+    );
+  }
+
+  /** Whether a tenant offers Auth0 sign-in. */
+  sso(org: string) {
+    return this.http.get<SsoInfo>('/api/auth/sso', { params: { org } });
+  }
+
+  /** Session token handed back by the Auth0 sign-in redirect. */
+  useSsoToken(token: string): Observable<Me> {
+    localStorage.setItem(KEY, token);
+    localStorage.removeItem(TENANT_KEY);
+    return this.http.get<Me>('/api/auth/me').pipe(
+      tap((me) => {
+        this.user.set(me);
+        this.signIns.update((n) => n + 1);
+      }),
+      catchError((e) => {
+        this.clear();
+        throw e;
       }),
     );
   }
