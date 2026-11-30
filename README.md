@@ -5,7 +5,22 @@
 Self-hosted uptime and SLA monitoring for your apps.
 Python (FastAPI) backend + Angular frontend, shipped as **one Docker image**.
 
-![Overview](preview/ui-overview.png)
+![Dashboard](preview/ui-overview.png)
+
+## Screenshots
+
+| Light | Dark |
+|---|---|
+| ![Dashboard, light](preview/ui-overview.png) | ![Dashboard, dark](preview/ui-overview-dark.png) |
+| ![History and monitors, light](preview/ui-monitors.png) | ![History and monitors, dark](preview/ui-monitors-dark.png) |
+
+| Monitor details | Public status page |
+|---|---|
+| ![Monitor details](preview/ui-monitor.png) | ![Public status page](preview/ui-status.png) |
+
+| Sign-in with Auth0 (per tenant) |
+|---|
+| ![Settings > Sign-in (Auth0)](preview/ui-sign-in.png) |
 
 ## Why MyAppsUptime (vs Uptime Kuma)
 
@@ -369,7 +384,7 @@ Open http://localhost:4200. UI changes reload automatically.
 | [preview/monitor.html](preview/monitor.html) | Monitor details, SLA, chart |
 | [preview/status.html](preview/status.html) | Public status page |
 
-Screenshots: [ui-overview.png](preview/ui-overview.png), [ui-overview-dark.png](preview/ui-overview-dark.png), [ui-monitor.png](preview/ui-monitor.png), [ui-status.png](preview/ui-status.png).
+Screenshots of the real app are in [Screenshots](#screenshots).
 
 ## Folder layout
 
