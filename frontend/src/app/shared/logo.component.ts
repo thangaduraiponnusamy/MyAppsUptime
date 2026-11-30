@@ -9,8 +9,8 @@ let nextId = 0;
     <svg class="logo-mark" [attr.width]="size()" [attr.height]="size()" viewBox="0 0 64 64" role="img" aria-label="MyAppsUptime">
       <defs>
         <linearGradient [attr.id]="gid" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stop-color="#4f46e5" />
-          <stop offset="1" stop-color="#06b6d4" />
+          <stop offset="0" stop-color="#007993" />
+          <stop offset="1" stop-color="#00cccc" />
         </linearGradient>
       </defs>
       <rect width="64" height="64" rx="16" [attr.fill]="'url(#' + gid + ')'" />

@@ -7,22 +7,22 @@
                 <mxCell id="title" parent="1" style="text;html=1;fontSize=18;align=left;verticalAlign=middle;" value="&lt;b&gt;MyAppsUptime - architecture&lt;/b&gt;" vertex="1">
                     <mxGeometry height="30" width="400" x="40" as="geometry"/>
                 </mxCell>
-                <mxCell id="server" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=3;fillColor=#eef2ff;strokeColor=#6366f1;verticalAlign=top;fontStyle=1;" value="MyAppsUptime Server (Docker image: myappsuptime)" vertex="1">
+                <mxCell id="server" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=3;fillColor=#e5f2f4;strokeColor=#007993;verticalAlign=top;fontStyle=1;" value="MyAppsUptime Server (Docker image: myappsuptime)" vertex="1">
                     <mxGeometry height="420" width="520" x="300" y="40" as="geometry"/>
                 </mxCell>
-                <mxCell id="ui" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6366f1;" value="Web UI (Angular)" vertex="1">
+                <mxCell id="ui" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#007993;" value="Web UI (Angular)" vertex="1">
                     <mxGeometry height="50" width="210" x="330" y="80" as="geometry"/>
                 </mxCell>
-                <mxCell id="backup" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6366f1;" value="Daily backup (keep 7 days)" vertex="1">
+                <mxCell id="backup" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#007993;" value="Daily backup (keep 7 days)" vertex="1">
                     <mxGeometry height="50" width="210" x="580" y="80" as="geometry"/>
                 </mxCell>
-                <mxCell id="api" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6366f1;" value="&lt;b&gt;API (FastAPI)&lt;/b&gt;&lt;br&gt;/api &amp;nbsp;·&amp;nbsp; /api/public (status, badges, push) &amp;nbsp;·&amp;nbsp; /api/probe/sync &amp;nbsp;·&amp;nbsp; /api/metrics" vertex="1">
+                <mxCell id="api" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#007993;" value="&lt;b&gt;API (FastAPI)&lt;/b&gt;&lt;br&gt;/api &amp;nbsp;·&amp;nbsp; /api/public (status, badges, push) &amp;nbsp;·&amp;nbsp; /api/probe/sync &amp;nbsp;·&amp;nbsp; /api/metrics" vertex="1">
                     <mxGeometry height="60" width="460" x="330" y="160" as="geometry"/>
                 </mxCell>
-                <mxCell id="sched" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6366f1;" value="&lt;b&gt;Scheduler&lt;/b&gt;&lt;br&gt;runs checks, opens incidents" vertex="1">
+                <mxCell id="sched" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#007993;" value="&lt;b&gt;Scheduler&lt;/b&gt;&lt;br&gt;runs checks, opens incidents" vertex="1">
                     <mxGeometry height="60" width="210" x="330" y="250" as="geometry"/>
                 </mxCell>
-                <mxCell id="notifier" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6366f1;" value="&lt;b&gt;Notifier&lt;/b&gt;&lt;br&gt;sends alerts" vertex="1">
+                <mxCell id="notifier" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#007993;" value="&lt;b&gt;Notifier&lt;/b&gt;&lt;br&gt;sends alerts" vertex="1">
                     <mxGeometry height="60" width="210" x="580" y="250" as="geometry"/>
                 </mxCell>
                 <mxCell id="db" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#fff7ed;strokeColor=#f59e0b;" value="&lt;b&gt;Data volume /data&lt;/b&gt;&lt;br&gt;SQLite (one file per team), secret.key, backups" vertex="1">

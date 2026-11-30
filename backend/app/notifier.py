@@ -224,7 +224,7 @@ def build_email(alert: Alert, sender: str, recipients: list[str]) -> EmailMessag
     )
     buttons = "".join(
         f'<a href="{escape(u)}" style="display:inline-block;margin:0 8px 8px 0;padding:9px 16px;border-radius:6px;'
-        f'text-decoration:none;font-weight:600;{"background:#2563eb;color:#ffffff" if i == 0 else "border:1px solid #cbd5e1;color:#0f172a"}">'
+        f'text-decoration:none;font-weight:600;{"background:#007993;color:#ffffff" if i == 0 else "border:1px solid #cbd5e1;color:#0f172a"}">'
         f'{escape(t)}</a>'
         for i, (t, u) in enumerate(alert.buttons())
     )
