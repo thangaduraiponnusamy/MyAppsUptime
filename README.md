@@ -185,7 +185,7 @@ In Docker: `docker exec -it myappsuptime python -m app.reset_password admin 'New
 One Auth0 application for all tenants, set by the super admin. User name and password sign-in keeps working.
 
 1. In Auth0, create a Regular Web Application.
-2. In MyAppsUptime (admin tenant), open Settings > Sign-in (Auth0). Copy the Allowed Callback URL and Allowed Logout URL shown there into the Auth0 application.
+2. In MyAppsUptime (admin tenant), open Settings > Sign-in (Auth0). Copy the Allowed Callback URLs, Allowed Logout URLs and Allowed Web Origins shown there into the Auth0 application.
 3. Enter the Auth0 domain, client ID and client secret, tick "Turn on sign-in with Auth0" and save. Optional: a connection (to skip the Auth0 chooser) and the button text.
 4. The Auth0 button shows on the normal sign-in page (`/login`).
 

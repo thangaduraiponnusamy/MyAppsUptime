@@ -94,7 +94,8 @@ def sso_login(request: Request):
     c = _conf()
     if c is None:
         return _fail("Single sign-on is not set up")
-    state, nonce, verifier = (secrets.token_urlsafe(24) for _ in range(3))
+    state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+    verifier = secrets.token_urlsafe(48)  # PKCE needs 43-128 chars
     params = {"response_type": "code", "client_id": c["client_id"], "redirect_uri": callback_url(request),
               "scope": "openid profile email", "state": state, "nonce": nonce,
               "code_challenge": _b64url(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256"}
@@ -112,7 +113,7 @@ def sso_login(request: Request):
 def sso_logout(request: Request):
     """Ends the Auth0 session too, so the next Auth0 sign-in asks again. The app session is ended by the UI."""
     c = _conf()
-    back = _base_url(request) + "/login"
+    back = _base_url(request) + "/"
     if c is None:
         return RedirectResponse("/login", status_code=303)
     query = urlencode({"client_id": c["client_id"], "returnTo": back})
@@ -250,7 +251,7 @@ def _out(request: Request, value: dict) -> Auth0Out:
     return Auth0Out(enabled=value["enabled"], domain=value["domain"], client_id=value["client_id"],
                     connection=value["connection"], label=value["label"], has_secret=bool(value["client_secret"]),
                     callback_url=callback_url(request), login_url=f"{_base_url(request)}/login",
-                    logout_url=f"{_base_url(request)}/login")
+                    logout_url=f"{_base_url(request)}/", origin=_base_url(request))
 
 
 @admin.get("/auth0", response_model=Auth0Out, dependencies=[Depends(require_super)])

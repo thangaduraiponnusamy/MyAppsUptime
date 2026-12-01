@@ -344,6 +344,7 @@ export interface Auth0Settings {
   callback_url?: string;
   login_url?: string;
   logout_url?: string;
+  origin?: string;
 }
 
 export interface Maintenance {

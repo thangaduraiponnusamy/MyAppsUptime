@@ -36,12 +36,12 @@ def test_settings_keep_secret_hidden(client, org):
     out = r.json()
     assert out["domain"] == "team.eu.auth0.com" and out["has_secret"] is True and "client_secret" not in out
     assert out["callback_url"].endswith("/api/auth/sso/callback") and out["login_url"].endswith("/login")
-    assert out["logout_url"].endswith("/login")
+    assert out["logout_url"].endswith("/") and out["origin"] and not out["origin"].endswith("/")
     r = client.get("/api/auth/sso/logout", follow_redirects=False)
     url = urlsplit(r.headers["location"])
     q = {k: v[0] for k, v in parse_qs(url.query).items()}
     assert url.netloc == "team.eu.auth0.com" and url.path == "/v2/logout"
-    assert q["client_id"] == "abc123" and q["returnTo"].endswith("/login")
+    assert q["client_id"] == "abc123" and q["returnTo"].endswith("/")
     # None keeps the saved secret
     assert client.put("/api/settings/auth0", json={**CONF, "client_secret": None}, headers=su).json()["has_secret"]
     # Common for all tenants and shows no tenant
