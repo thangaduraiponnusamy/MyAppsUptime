@@ -19,6 +19,10 @@ import { PrefsService } from '../core/prefs.service';
 import { daysUntil, short } from '../shared/time';
 
 interface Group { root: Monitor; children: Monitor[]; issues: number; }
+interface Section {
+  key: number; name: string; groups: Group[]; count: number; issues: number;
+  status: string; uptime: number | null; latency: number | null; recent: string[];
+}
 export type Filter = MonitorStatus | 'all' | 'blocked';
 const FILTERS: Filter[] = ['up', 'down', 'blocked', 'degraded', 'maintenance', 'paused'];
 
@@ -212,29 +216,57 @@ const PAGE = 25;
           <span></span><span>Monitor</span><span>Status</span><span class="hide-sm">For</span><span class="hide-sm">Uptime 24h</span>
           <span class="hide-sm">Response</span><span class="hide-md">Last 30 checks</span>
         </div>
-        @for (g of shownGroups(); track g.root.id) {
-          <div class="mgroup" [class.has-children]="g.children.length">
-            <ng-container *ngTemplateOutlet="row; context: { $implicit: g.root, group: g }" />
-            @if (g.children.length && isOpen(g)) {
-              @for (c of g.children; track c.id) {
-                <ng-container *ngTemplateOutlet="row; context: { $implicit: c, group: null }" />
+        @if (sections(); as secs) {
+          @for (s of secs; track s.key) {
+            <div class="mrow mproj" role="button" tabindex="0" [attr.aria-expanded]="isProjectOpen(s)"
+                 (click)="toggleProject(s)" (keydown.enter)="toggleProject(s)">
+              <span class="caret-cell"><span class="caret" [class.open]="isProjectOpen(s)"><app-icon name="arrow" [size]="14" /></span></span>
+              <span class="m-name">
+                <span [class]="'dot ' + s.status"></span>
+                <span class="m-text"><b>{{ s.name }} <span class="count-badge">{{ s.count }}</span></b>
+                  <small>@if (s.issues) { {{ s.issues }} need attention } @else { All healthy }</small></span>
+              </span>
+              <span><span [class]="'pill ' + s.status">{{ s.status }}</span></span>
+              <span class="hide-sm"></span>
+              <span class="hide-sm num">{{ s.uptime === null ? '--' : (s.uptime | number: '1.0-2') + '%' }}</span>
+              <span class="hide-sm num">{{ s.latency === null ? '--' : (s.latency | number: '1.0-0') + ' ms' }}</span>
+              <span class="hide-md"><app-heartbeat-bar [statuses]="s.recent" [max]="30" size="sm" /></span>
+            </div>
+            @if (isProjectOpen(s)) {
+              @for (g of s.groups; track g.root.id) {
+                <ng-container *ngTemplateOutlet="group; context: { $implicit: g }" />
               }
             }
-          </div>
-        } @empty {
-          @if (scoped().length) {
-            <div class="empty-state">No monitors match your filters.</div>
-          } @else {
-            <div class="empty-state">No monitors yet. @if (auth.isAdmin()) { <a routerLink="/monitors/new" class="kpi-link">Create one</a> }</div>
+          }
+        } @else {
+          @for (g of shownGroups(); track g.root.id) {
+            <ng-container *ngTemplateOutlet="group; context: { $implicit: g }" />
+          } @empty {
+            @if (scoped().length) {
+              <div class="empty-state">No monitors match your filters.</div>
+            } @else {
+              <div class="empty-state">No monitors yet. @if (auth.isAdmin()) { <a routerLink="/monitors/new" class="kpi-link">Create one</a> }</div>
+            }
           }
         }
       </div>
-      @if (groups().length > limit()) {
+      @if (!sections() && groups().length > limit()) {
         <button class="btn show-more" (click)="limit.set(limit() + page)">
           Show more ({{ groups().length - limit() }} remaining)
         </button>
       }
     </section>
+
+    <ng-template #group let-g>
+      <div class="mgroup" [class.has-children]="g.children.length" [class.in-proj]="sections()">
+        <ng-container *ngTemplateOutlet="row; context: { $implicit: g.root, group: g }" />
+        @if (g.children.length && isOpen(g)) {
+          @for (c of g.children; track c.id) {
+            <ng-container *ngTemplateOutlet="row; context: { $implicit: c, group: null }" />
+          }
+        }
+      </div>
+    </ng-template>
 
     <ng-template #row let-m let-g="group">
       <a class="mrow" [class.child]="!g" [class.blocked]="isBlocked(m)" [routerLink]="['/monitors', m.id]">
@@ -251,7 +283,7 @@ const PAGE = 25;
               @if (g?.children.length) { <span class="dep-chip" title="Dependent monitors"><app-icon name="network" [size]="11" /> {{ g.children.length }}</span> }
             </b>
             <small><span class="m-type">{{ m.type }}</span>&middot; {{ m.type === 'push' ? 'Push heartbeat' : m.target }}
-              @if (project() === null && store.projectName(m.project_id); as pn) { <span class="m-project">{{ pn }}</span> }</small>
+              @if (project() === null && !sections() && store.projectName(m.project_id); as pn) { <span class="m-project">{{ pn }}</span> }</small>
           </span>
         </span>
         <span>
@@ -289,6 +321,7 @@ export class DashboardComponent {
   project = this.store.project;
   limit = signal(PAGE);
   private openState = signal(new Map<number, boolean>());
+  private projectOpen = signal(new Map<number, boolean>());
 
   private rangeLabel = computed(() => rangeLabel(this.hours(), this.custom()));
   rangeText = computed(() => (this.custom() ? this.rangeLabel() : `last ${this.rangeLabel()}`));
@@ -446,6 +479,51 @@ export class DashboardComponent {
   });
   shownGroups = computed(() => this.groups().slice(0, this.limit()));
 
+  // With all projects in view and more than one project, monitors are listed under collapsible projects
+  sections = computed<Section[] | null>(() => {
+    if (this.project() !== null) return null;
+    const map = new Map<number, Group[]>();
+    for (const g of this.groups()) {
+      const key = g.root.project_id ?? 0;
+      map.set(key, [...(map.get(key) ?? []), g]);
+    }
+    if (map.size < 2) return null;
+    const avg = (v: (number | null)[]) => {
+      const n = v.filter((x): x is number => x !== null);
+      return n.length ? n.reduce((a, b) => a + b, 0) / n.length : null;
+    };
+    return [...map.entries()].map(([key, groups]) => {
+      const all = groups.flatMap((g) => [g.root, ...g.children]);
+      const active = all.filter((m) => m.status !== 'paused');
+      const status = (active.length ? active : all).reduce(
+        (w, m) => ((RANK[m.status] ?? 9) < (RANK[w] ?? 9) ? m.status : w), 'paused' as string);
+      // Each bar is the worst result of that check across the project, newest on the right
+      const recent: string[] = [];
+      for (let i = 1; i <= 30; i++) {
+        const at = all.map((m) => m.recent[m.recent.length - i]).filter(Boolean);
+        if (!at.length) break;
+        recent.unshift(at.reduce((w, s) => ((RANK[s] ?? 9) < (RANK[w] ?? 9) ? s : w)));
+      }
+      return {
+        key, name: this.store.projectName(key || null) || 'No project', groups, count: all.length,
+        issues: all.filter((m) => m.status === 'down' || m.status === 'degraded').length,
+        status, uptime: avg(all.map((m) => m.uptime_24h)), latency: avg(active.map((m) => m.last_latency_ms)), recent,
+      };
+    }).sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9) || a.name.localeCompare(b.name));
+  });
+
+  // Projects start closed unless something is wrong or a filter is set
+  isProjectOpen(s: Section): boolean {
+    const filtered = !!this.query() || !!this.tag() || this.status() !== 'all';
+    return this.projectOpen().get(s.key) ?? (filtered || s.issues > 0);
+  }
+
+  toggleProject(s: Section): void {
+    const next = new Map(this.projectOpen());
+    next.set(s.key, !this.isProjectOpen(s));
+    this.projectOpen.set(next);
+  }
+
   constructor() {
     // Range and status filter live in the URL, so the logo / Dashboard link (plain "/") resets them
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((p) => {
@@ -465,6 +543,7 @@ export class DashboardComponent {
         this.query.set('');
         this.tag.set(null);
         this.openState.set(new Map());
+        this.projectOpen.set(new Map());
       }
     });
     const tick = toObservable(this.auth.refreshMs).pipe(switchMap((ms) => timer(0, ms)));

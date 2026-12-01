@@ -177,6 +177,10 @@ h2 { font-size: 16px; }
 .mrow.child { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
 .mrow.child .m-name { padding-left: 14px; }
 .mrow.blocked { opacity: .7; }
+.mrow.mproj { cursor: pointer; background: var(--surface-2); font-weight: 600; }
+.mrow.mproj:hover { background: color-mix(in srgb, var(--border) 60%, var(--surface-2)); }
+.mgroup.in-proj > .mrow:not(.child) .m-name { padding-left: 14px; }
+.mgroup.in-proj > .mrow.child .m-name { padding-left: 28px; }
 .caret-cell { display: grid; place-items: center; }
 .caret {
   width: 24px; height: 24px; border-radius: 6px; border: none; background: transparent; color: var(--muted);
