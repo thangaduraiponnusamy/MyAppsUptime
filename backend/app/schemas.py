@@ -682,6 +682,7 @@ class Auth0Out(BaseModel):
     has_secret: bool
     callback_url: str
     login_url: str
+    logout_url: str
 
 
 class ServerSettings(BaseModel):

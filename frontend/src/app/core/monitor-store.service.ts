@@ -70,6 +70,13 @@ export class MonitorStore {
     this.setProjects(id ? [id] : []);
   }
 
+  /** Logo click: back to the view after sign-in (all projects, map collapsed) */
+  readonly homes = signal(0);
+  goHome(): void {
+    this.setProjects([]);
+    this.homes.update((n) => n + 1);
+  }
+
   setProjects(ids: Iterable<number>): void {
     const next = { ...this.picked() };
     const tenant = this.auth.user()?.active_tenant ?? '';

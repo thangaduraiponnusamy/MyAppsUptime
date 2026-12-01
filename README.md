@@ -18,7 +18,7 @@ Python (FastAPI) backend + Angular frontend, shipped as **one Docker image**.
 |---|---|
 | ![Monitor details](preview/ui-monitor.png) | ![Public status page](preview/ui-status.png) |
 
-| Sign-in with Auth0 (per tenant) |
+| Sign-in with Auth0 (one for all tenants) |
 |---|
 | ![Settings > Sign-in (Auth0)](preview/ui-sign-in.png) |
 
@@ -49,7 +49,7 @@ Python (FastAPI) backend + Angular frontend, shipped as **one Docker image**.
 | Status page: custom domain, logo, incident notes | Yes | Yes |
 | Shrink database, clear statistics, DNS cache | Yes | Yes |
 | Light and dark theme | Yes | Yes |
-| **Single sign-on with Auth0**, set per tenant | No | Yes |
+| **Single sign-on with Auth0**, one for all tenants | No | Yes |
 | REST API with OpenAPI docs | Limited | Yes (`/docs`) |
 | **Private locations** (probe in your home/office LAN) | No | Yes |
 | Docker container status | Yes | Yes |
@@ -78,7 +78,7 @@ Data is stored in the `myappsuptime-data` Docker volume.
 | Projects | Projects, their members and how they send alerts |
 | Users | Add users, set role, projects or single services, how they get alerts, reset a password |
 | Security | Your account, password, how you get alerts (Email, Telegram, ...), active sessions. Members also see their own sign-ins |
-| Sign-in (Auth0) | Admins: let users of this tenant sign in with Auth0 |
+| Sign-in (Auth0) | Super admin: Auth0 sign-in for all tenants |
 | Audit log | Admins: every sign-in and every change. Search, filter by type and time, CSV export |
 | Backup | Export and import as JSON |
 | About | Version and GitHub link |
@@ -182,14 +182,16 @@ In Docker: `docker exec -it myappsuptime python -m app.reset_password admin 'New
 
 **Single sign-on (Auth0)**
 
-Each tenant can turn on Auth0 on its own. User name and password sign-in keeps working.
+One Auth0 application for all tenants, set by the super admin. User name and password sign-in keeps working.
 
 1. In Auth0, create a Regular Web Application.
-2. In MyAppsUptime, open Settings > Sign-in (Auth0). Copy the Allowed Callback URL shown there into the Auth0 application.
+2. In MyAppsUptime (admin tenant), open Settings > Sign-in (Auth0). Copy the Allowed Callback URL and Allowed Logout URL shown there into the Auth0 application.
 3. Enter the Auth0 domain, client ID and client secret, tick "Turn on sign-in with Auth0" and save. Optional: a connection (to skip the Auth0 chooser) and the button text.
-4. Share the sign-in link shown on the page (`/login?org=<tenant>`). Users can also click "Sign in with single sign-on" and type the organization ID.
+4. The Auth0 button shows on the normal sign-in page (`/login`).
 
-- A user signs in only when their verified Auth0 email matches the email of exactly one active user in that tenant. Add the user in Settings > Users first.
+- A user signs in only when their verified Auth0 email matches the email of exactly one active user in any tenant, and lands in that tenant. Add the user in Settings > Users first.
+- No match: the user is not signed in and sees no tenant.
+- Sign out also ends the Auth0 session, so the next Auth0 sign-in asks again.
 - The client secret is stored encrypted and never shown again.
 - Set the app URL (Settings > General) so the callback URL uses your public address.
 

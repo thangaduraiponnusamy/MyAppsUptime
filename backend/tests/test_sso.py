@@ -27,22 +27,29 @@ def org(client):
 
 
 def test_settings_keep_secret_hidden(client, org):
-    assert client.get("/api/auth/sso", params={"org": "ssoorg"}).json() == {"enabled": False}
-    bad = client.put("/api/settings/auth0", json={**CONF, "client_secret": None}, headers=org)
+    su = auth(client.token)
+    assert client.get("/api/auth/sso").json() == {"enabled": False}
+    bad = client.put("/api/settings/auth0", json={**CONF, "client_secret": None}, headers=su)
     assert bad.status_code == 422  # cannot turn on without a secret
-    r = client.put("/api/settings/auth0", json={**CONF, "domain": "https://Team.eu.auth0.com/"}, headers=org)
+    r = client.put("/api/settings/auth0", json={**CONF, "domain": "https://Team.eu.auth0.com/"}, headers=su)
     assert r.status_code == 200
     out = r.json()
     assert out["domain"] == "team.eu.auth0.com" and out["has_secret"] is True and "client_secret" not in out
-    assert out["callback_url"].endswith("/api/auth/sso/callback") and out["login_url"].endswith("/login?org=ssoorg")
+    assert out["callback_url"].endswith("/api/auth/sso/callback") and out["login_url"].endswith("/login")
+    assert out["logout_url"].endswith("/login")
+    r = client.get("/api/auth/sso/logout", follow_redirects=False)
+    url = urlsplit(r.headers["location"])
+    q = {k: v[0] for k, v in parse_qs(url.query).items()}
+    assert url.netloc == "team.eu.auth0.com" and url.path == "/v2/logout"
+    assert q["client_id"] == "abc123" and q["returnTo"].endswith("/login")
     # None keeps the saved secret
-    assert client.put("/api/settings/auth0", json={**CONF, "client_secret": None}, headers=org).json()["has_secret"]
-    info = client.get("/api/auth/sso", params={"org": "ssoorg"}).json()
-    assert info == {"enabled": True, "label": "Sign in with Company SSO", "tenant_name": "SSO Org"}
-    # Other tenants are not affected
-    assert client.get("/api/auth/sso", params={"org": "admin"}).json() == {"enabled": False}
-    assert client.get("/api/auth/sso", params={"org": "../x"}).json() == {"enabled": False}
-    assert client.put("/api/settings/auth0", json={**CONF, "domain": "not a domain"}, headers=org).status_code == 422
+    assert client.put("/api/settings/auth0", json={**CONF, "client_secret": None}, headers=su).json()["has_secret"]
+    # Common for all tenants and shows no tenant
+    assert client.get("/api/auth/sso").json() == {"enabled": True, "label": "Sign in with Company SSO"}
+    tenant_admin = client.post("/api/auth/login", json={"username": "sso-admin", "password": "Sso123456"}).json()["token"]
+    client.post("/api/auth/password", json={"current": "Sso123456", "new": "Sso1234567"}, headers=auth(tenant_admin))
+    assert client.get("/api/settings/auth0", headers=auth(tenant_admin)).status_code == 403
+    assert client.put("/api/settings/auth0", json={**CONF, "domain": "not a domain"}, headers=su).status_code == 422
 
 
 def test_settings_need_admin(client, org):
@@ -54,7 +61,7 @@ def test_settings_need_admin(client, org):
 
 
 def _start(client) -> tuple[dict, str]:
-    r = client.get("/api/auth/sso/login", params={"org": "ssoorg"}, follow_redirects=False)
+    r = client.get("/api/auth/sso/login", follow_redirects=False)
     assert r.status_code == 303
     url = urlsplit(r.headers["location"])
     assert url.scheme == "https" and url.netloc == "team.eu.auth0.com" and url.path == "/authorize"
@@ -65,34 +72,34 @@ def _start(client) -> tuple[dict, str]:
 
 
 def test_login_flow_matches_user_by_email(client, org, monkeypatch):
-    client.put("/api/settings/auth0", json=CONF, headers=org)
+    client.put("/api/settings/auth0", json=CONF, headers=auth(client.token))
     q, cookie = _start(client)
     assert cookie
     seen = {}
 
     def fake_exchange(request, c, code, saved):
-        seen.update(code=code, nonce=saved["n"], tenant=saved["t"])
+        seen.update(code=code, nonce=saved["n"])
         return {"email": "ann@example.com", "email_verified": True}
 
     monkeypatch.setattr(sso, "_exchange", fake_exchange)
     client.cookies.set(sso.STATE_COOKIE, cookie, path="/api/auth/sso")
     r = client.get("/api/auth/sso/callback", params={"code": "c1", "state": q["state"]}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].startswith("/login#sso=")
-    assert seen == {"code": "c1", "nonce": q["nonce"], "tenant": "ssoorg"}
+    assert seen == {"code": "c1", "nonce": q["nonce"]}
     token = parse_qs(r.headers["location"].split("#", 1)[1])["sso"][0]
     me = client.get("/api/auth/me", headers=auth(token)).json()
-    assert me["username"] == "sso-user" and me["tenant"] == "ssoorg"
+    assert me["username"] == "sso-user" and me["tenant"] == "ssoorg"  # found in its own tenant
     client.cookies.clear()
 
 
 def test_callback_rejects_bad_state_and_unknown_email(client, org, monkeypatch):
-    client.put("/api/settings/auth0", json=CONF, headers=org)
+    client.put("/api/settings/auth0", json=CONF, headers=auth(client.token))
     monkeypatch.setattr(sso, "_exchange", lambda *a: {"email": "nobody@example.com", "email_verified": True})
     # no cookie
     r = client.get("/api/auth/sso/callback", params={"code": "c", "state": "x"}, follow_redirects=False)
     assert "sso_error=" in r.headers["location"]
     # forged plain-text cookie is ignored
-    forged = json.dumps({"t": "ssoorg", "s": "x", "n": "n", "v": "v", "x": time.time() + 60})
+    forged = json.dumps({"s": "x", "n": "n", "v": "v", "x": time.time() + 60})
     client.cookies.set(sso.STATE_COOKIE, forged, path="/api/auth/sso")
     r = client.get("/api/auth/sso/callback", params={"code": "c", "state": "x"}, follow_redirects=False)
     assert "too+long" in r.headers["location"]
@@ -105,7 +112,7 @@ def test_callback_rejects_bad_state_and_unknown_email(client, org, monkeypatch):
     q, cookie = _start(client)
     client.cookies.set(sso.STATE_COOKIE, cookie, path="/api/auth/sso")
     r = client.get("/api/auth/sso/callback", params={"code": "c", "state": q["state"]}, follow_redirects=False)
-    assert "No+active+user" in r.headers["location"] and "org=ssoorg" in r.headers["location"]
+    assert "not+have+access" in r.headers["location"] and "org=" not in r.headers["location"]
     client.cookies.clear()
 
 

@@ -1,7 +1,6 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiService, errorText } from '../../core/api.service';
-import { AuthService } from '../../core/auth.service';
 import { Auth0Settings } from '../../core/models';
 
 @Component({
@@ -11,9 +10,9 @@ import { Auth0Settings } from '../../core/models';
   styles: ['.code-box.wrap { overflow-wrap: anywhere; color: var(--text); }'],
   template: `
     <h2 class="s-title">Sign-in (Auth0)</h2>
-    <p class="muted">Let users of <b>{{ auth.user()?.active_tenant_name }}</b> sign in with Auth0. Applies to this tenant only.
-      A user signs in when their verified Auth0 email matches the email of an active user here. User name and password
-      sign-in keeps working.</p>
+    <p class="muted">One Auth0 application for all tenants. A user signs in when their verified Auth0 email matches
+      the email of one active user in any tenant, and lands in that tenant. Without a match the user is not signed in
+      and sees nothing. User name and password sign-in keeps working.</p>
 
     @if (form(); as f) {
       <section class="s-section">
@@ -23,9 +22,12 @@ import { Auth0Settings } from '../../core/models';
           <label class="full">Allowed Callback URL
             <span class="code-box mono wrap">{{ f.callback_url }}</span>
           </label>
+          <label class="full">Allowed Logout URL
+            <span class="code-box mono wrap">{{ f.logout_url }}</span>
+            <small class="muted">Sign out also ends the Auth0 session, then comes back here.</small>
+          </label>
           <label class="full">Sign-in link for your users
             <span class="code-box mono wrap">{{ f.login_url }}</span>
-            <small class="muted">Share it, or users type the organization ID <b class="mono">{{ auth.user()?.active_tenant }}</b> on the sign-in page.</small>
           </label>
         </div>
       </section>
@@ -65,7 +67,6 @@ import { Auth0Settings } from '../../core/models';
 })
 export class SignInSettingsComponent {
   private api = inject(ApiService);
-  auth = inject(AuthService);
   form = signal<Auth0Settings | null>(null);
   secret = '';
   busy = signal(false);

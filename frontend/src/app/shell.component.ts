@@ -19,7 +19,7 @@ import { LogoComponent } from './shared/logo.component';
     <div class="app" [class.nav-open]="navOpen()" [class.collapsed]="collapsed()">
       <header class="mobile-bar">
         <button class="icon-btn" (click)="navOpen.set(true)" aria-label="Open menu"><app-icon name="menu" /></button>
-        <a routerLink="/"><app-logo [size]="28" [tagline]="false" /></a>
+        <a routerLink="/" (click)="store.goHome()"><app-logo [size]="28" [tagline]="false" /></a>
         <span class="spacer"></span>
         @if (auth.isAdmin()) {
           <a routerLink="/monitors/new" class="icon-btn primary" aria-label="New monitor"><app-icon name="plus" /></a>
@@ -29,7 +29,7 @@ import { LogoComponent } from './shared/logo.component';
 
       <aside class="side">
         <div class="side-head">
-          <a routerLink="/" class="logo"><app-logo [size]="34" /></a>
+          <a routerLink="/" class="logo" (click)="store.goHome()"><app-logo [size]="34" /></a>
           <button class="collapse-btn" (click)="toggleCollapsed()" [title]="collapsed() ? 'Expand menu' : 'Collapse menu'">
             <app-icon [name]="collapsed() ? 'chevrons-right' : 'chevrons-left'" [size]="18" />
           </button>

@@ -1,6 +1,7 @@
-import { Component, ElementRef, ViewChild, computed, effect, inject, input, output, signal } from '@angular/core';
+import { Component, ElementRef, ViewChild, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { MAP_STYLE_KEY } from '../core/auth.service';
+import { MonitorStore } from '../core/monitor-store.service';
 import { Monitor, Project } from '../core/models';
 import { SelectComponent } from './select.component';
 import { short } from './time';
@@ -52,8 +53,8 @@ const ORDER: Record<string, number> = { down: 0, blocked: 1, degraded: 2, mainte
         <button type="button" class="btn sm" (click)="zoomBy(1.25)" [disabled]="zoom() >= ZOOM_MAX" title="Zoom in" aria-label="Zoom in">+</button>
       </span>
       @if (style() !== 'circle' && grouped()) {
-        <button type="button" class="btn sm" (click)="toggleAll()" [title]="showAll() ? 'Group healthy services into one node per project' : 'Show every service'">
-          {{ showAll() ? 'Group' : 'Show all' }}</button>
+        <button type="button" class="btn sm" (click)="toggleAll()" [title]="expanded() ? 'Group healthy services into one node per project' : 'Show every service'">
+          {{ expanded() ? 'Group' : 'Show all' }}</button>
       }
       <button type="button" class="btn sm" (click)="fit()" title="Fit the whole map in view">Fit</button>
       <button type="button" class="btn sm" (click)="toggleFull()">{{ full() ? 'Exit full screen' : 'Full screen' }}</button>
@@ -155,9 +156,14 @@ export class StatusMapComponent {
   private fittedSize = '';
   showAll = signal(false);
   private opened = signal(new Set<number>());
-  grouped = computed(() => this.showAll() || !!this.layout().grouped);
+  expanded = computed(() => this.showAll() || this.opened().size > 0);
+  grouped = computed(() => this.expanded() || !!this.layout().grouped);
+  private store = inject(MonitorStore);
 
   constructor() {
+    effect(() => {
+      if (this.store.homes()) untracked(() => this.collapse());
+    });
     // Fit when the map first shows or its size changes, not on every refresh
     effect(() => {
       const { width, height } = this.layout();
@@ -168,7 +174,12 @@ export class StatusMapComponent {
   }
 
   toggleAll(): void {
-    this.showAll.update((v) => !v);
+    if (this.expanded()) this.collapse();
+    else this.showAll.set(true);
+  }
+
+  private collapse(): void {
+    this.showAll.set(false);
     this.opened.set(new Set());
   }
 

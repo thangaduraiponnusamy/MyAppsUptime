@@ -343,6 +343,7 @@ export interface Auth0Settings {
   has_secret?: boolean;
   callback_url?: string;
   login_url?: string;
+  logout_url?: string;
 }
 
 export interface Maintenance {

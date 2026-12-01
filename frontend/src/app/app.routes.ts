@@ -56,7 +56,7 @@ export const routes: Routes = [
           { path: 'locations', component: LocationSettingsComponent, canActivate: [adminGuard], title: 'Private locations - MyAppsUptime' },
           { path: 'tenants', component: TenantSettingsComponent, canActivate: [superGuard], title: 'Tenants - MyAppsUptime' },
           { path: 'security', component: SecuritySettingsComponent, title: 'Security - MyAppsUptime' },
-          { path: 'sign-in', component: SignInSettingsComponent, canActivate: [adminGuard], title: 'Sign-in - MyAppsUptime' },
+          { path: 'sign-in', component: SignInSettingsComponent, canActivate: [superGuard], title: 'Sign-in - MyAppsUptime' },
           { path: 'audit', component: AuditSettingsComponent, canActivate: [adminGuard], title: 'Audit log - MyAppsUptime' },
           { path: 'backup', component: BackupSettingsComponent, canActivate: [adminGuard], title: 'Backup - MyAppsUptime' },
           { path: 'about', component: AboutSettingsComponent, title: 'About - MyAppsUptime' },

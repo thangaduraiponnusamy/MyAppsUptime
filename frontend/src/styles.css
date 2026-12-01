@@ -984,6 +984,15 @@ label.check input { width: auto; }
 .auth-foot { margin: 18px 0 0; text-align: center; font-size: 13px; }
 .auth-or { display: flex; align-items: center; gap: 12px; margin: 14px 0 6px; color: var(--muted); font-size: 12px; }
 .auth-or::before, .auth-or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+/* Sign-in card: SSO first, mono caps labels, pill buttons */
+.auth-card .btn.block { border-radius: 999px; gap: 8px; }
+.auth-card .btn.sso { margin-top: 18px; }
+.auth-card .auth-or { font: 600 11px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .1em; margin: 18px 0 4px; }
+.auth-form > label { font: 600 11px/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; }
+.auth-form > label input, .auth-form .label-row .link, .auth-form .pw-toggle { font-family: var(--font-sans); text-transform: none; letter-spacing: normal; }
+.auth-form > label input { font-size: 14px; font-weight: 400; }
+.auth-form .btn.block { margin-top: 14px; }
+.auth-theme { align-self: flex-start; margin-top: 14px; }
 @media (max-width: 900px) {
   .auth-page { grid-template-columns: 1fr; }
   .auth-brand { display: none; }

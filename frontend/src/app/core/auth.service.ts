@@ -5,6 +5,7 @@ import { Me } from './models';
 
 const KEY = 'session';
 const TENANT_KEY = 'tenant';
+const SSO_KEY = 'ssoSession';
 // Status map style; cleared on sign-out so each sign-in starts with the default
 export const MAP_STYLE_KEY = 'mapStyle';
 
@@ -17,7 +18,6 @@ export interface AuthOptions {
 export interface SsoInfo {
   enabled: boolean;
   label?: string;
-  tenant_name?: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -58,15 +58,16 @@ export class AuthService {
     );
   }
 
-  /** Whether a tenant offers Auth0 sign-in. */
-  sso(org: string) {
-    return this.http.get<SsoInfo>('/api/auth/sso', { params: { org } });
+  /** Whether Auth0 sign-in is on (one setting for all tenants). */
+  sso() {
+    return this.http.get<SsoInfo>('/api/auth/sso');
   }
 
   /** Session token handed back by the Auth0 sign-in redirect. */
   useSsoToken(token: string): Observable<Me> {
     localStorage.setItem(KEY, token);
     localStorage.removeItem(TENANT_KEY);
+    localStorage.setItem(SSO_KEY, '1');
     return this.http.get<Me>('/api/auth/me').pipe(
       tap((me) => {
         this.user.set(me);
@@ -115,12 +116,17 @@ export class AuthService {
   }
 
   logout(): void {
-    if (this.token) this.http.post('/api/auth/logout', {}).subscribe({ error: () => undefined });
+    const sso = localStorage.getItem(SSO_KEY);
+    // Signed in with Auth0: end that session too, Auth0 sends the browser back to /login
+    const done = () => { if (sso) window.location.assign('/api/auth/sso/logout'); };
+    if (this.token) this.http.post('/api/auth/logout', {}).subscribe({ complete: done, error: done });
+    else done();
     this.clear();
   }
 
   clear(): void {
     localStorage.removeItem(KEY);
+    localStorage.removeItem(SSO_KEY);
     localStorage.removeItem(TENANT_KEY);
     localStorage.removeItem(MAP_STYLE_KEY);
     this.user.set(null);
