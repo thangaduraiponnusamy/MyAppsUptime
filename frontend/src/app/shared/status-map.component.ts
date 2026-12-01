@@ -6,11 +6,12 @@ import { SelectComponent } from './select.component';
 import { short } from './time';
 
 interface Group { id: number; name: string; cls: string; meta: string }
+interface Summary { pid: number; total: number; cls: string; label: string; meta: string; parts: { cls: string; x: number; w: number }[] }
 interface MapNode {
   key: string; m: Monitor | null; g: Group | null; x: number; y: number; depth: number; dim: boolean; kids: MapNode[];
-  rot?: number; flip?: boolean;
+  rot?: number; flip?: boolean; sum?: Summary; bus?: number;
 }
-type MapStyle = 'tree' | 'circle';
+type MapStyle = 'tree' | 'top' | 'circle';
 
 const RING = 130;
 // Arc length per service on the circle
@@ -22,9 +23,19 @@ const ROW = 46;
 const PAD = 34;
 const LABEL = 190;
 const X0 = 60;
-// Above this many services the map shows projects only; click a project to see its services
-const MAX_EXPANDED = 40;
+// Projects with more services than this show problems plus one summary node for the rest
+const GROUP_OVER = 4;
+// More services than this under one node are laid out in columns
+const WRAP = 4;
+const COLW = 200;
+const BAR = 90;
+// Top-down tree: the left-to-right layout turned on its side, scaled so names fit side by side
+const SX = 150 / ROW;
+const SY = 100 / COL;
 const RANK: Record<string, number> = { down: 0, blocked: 1, degraded: 2, pending: 3 };
+const BAD = new Set(['down', 'blocked', 'degraded']);
+// Summary colour follows the worst status; up before pending/paused so a mostly healthy group stays green
+const ORDER: Record<string, number> = { down: 0, blocked: 1, degraded: 2, maintenance: 3, up: 4, pending: 5, paused: 6 };
 
 // Root -> projects -> dependency tree (parent -> children), drawn left to right like a network status map
 @Component({
@@ -40,6 +51,10 @@ const RANK: Record<string, number> = { down: 0, blocked: 1, degraded: 2, pending
         <button type="button" class="btn sm pct" (click)="setZoom(1)" title="Actual size">{{ round(zoom() * 100) }}%</button>
         <button type="button" class="btn sm" (click)="zoomBy(1.25)" [disabled]="zoom() >= ZOOM_MAX" title="Zoom in" aria-label="Zoom in">+</button>
       </span>
+      @if (style() !== 'circle' && grouped()) {
+        <button type="button" class="btn sm" (click)="toggleAll()" [title]="showAll() ? 'Group healthy services into one node per project' : 'Show every service'">
+          {{ showAll() ? 'Group' : 'Show all' }}</button>
+      }
       <button type="button" class="btn sm" (click)="fit()" title="Fit the whole map in view">Fit</button>
       <button type="button" class="btn sm" (click)="toggleFull()">{{ full() ? 'Exit full screen' : 'Full screen' }}</button>
     </div>
@@ -55,26 +70,56 @@ const RANK: Record<string, number> = { down: 0, blocked: 1, degraded: 2, pending
           @if (l.cls === 'up') { <path [attr.d]="l.d" class="smap-flow" /> }
         }
         @for (n of layout().nodes; track n.key; let i = $index) {
-          <g class="smap-node" [style.animation-delay.ms]="i * 40" [class.click]="!!n.m || !!n.g" [class.dim]="n.dim" [attr.transform]="'translate(' + n.x + ',' + n.y + ')'" (click)="open(n)">
-            <title>{{ n.m ? n.m.name + ' - ' + cls(n.m) + since(n.m) : n.g ? 'Project ' + n.g.name + ' - ' + n.g.meta : title() }}</title>
-            @if (n.g) {
+          <g class="smap-node" [style.animation-delay.ms]="i * 40" [class.click]="!!n.m || !!n.g || !!n.sum" [class.dim]="n.dim" [attr.transform]="'translate(' + n.x + ',' + n.y + ')'" (click)="open(n)">
+            <title>{{ n.sum ? n.sum.meta + ' - click to show each service' : n.m ? n.m.name + ' - ' + cls(n.m) + since(n.m) : n.g ? 'Project ' + n.g.name + ' - ' + n.g.meta : title() }}</title>
+            @if (n.sum) {
+              @if (top()) {
+                <circle r="17" [class]="'halo ' + n.sum.cls" />
+                @for (p of n.sum.parts; track p.cls) {
+                  <circle r="15" transform="rotate(-90)" [class]="'sum-ring ' + p.cls"
+                    [attr.stroke-dasharray]="(p.w * RC) / BAR + ' ' + RC" [attr.stroke-dashoffset]="(-p.x * RC) / BAR" />
+                }
+                <circle r="11" [class]="'core ' + n.sum.cls" />
+                <text y="3.5" text-anchor="middle" class="sum-n">{{ n.sum.total }}</text>
+                <text y="32" text-anchor="middle" class="name">{{ n.sum.label }}</text>
+                <text y="43" text-anchor="middle" class="meta plain">{{ n.sum.meta }}</text>
+                @for (p of n.sum.parts; track p.cls) { <rect [attr.x]="p.x - BAR / 2" y="48" [attr.width]="p.w" height="4" [class]="'sum-bar ' + p.cls" /> }
+              } @else {
+                <circle r="15" [class]="'halo ' + n.sum.cls" />
+                <circle r="11" [class]="'core ' + n.sum.cls" />
+                <text y="3.5" text-anchor="middle" class="sum-n">{{ n.sum.total }}</text>
+                <text x="18" y="-4" class="name">{{ n.sum.label }}</text>
+                <text x="18" y="9" class="meta plain">{{ n.sum.meta }}</text>
+                @for (p of n.sum.parts; track p.cls) { <rect [attr.x]="18 + p.x" y="14" [attr.width]="p.w" height="4" [class]="'sum-bar ' + p.cls" /> }
+              }
+            } @else if (n.g) {
               <circle r="16" [class]="'halo ' + n.g.cls" />
               <rect x="-9" y="-9" width="18" height="18" rx="5" [class]="'core ' + n.g.cls" />
-              <g [attr.transform]="n.rot ? 'rotate(' + n.rot + ')' : null" [attr.text-anchor]="n.flip ? 'end' : null">
-                <text [attr.x]="n.flip ? -18 : 18" y="-2" class="name">{{ label(n.g.name) }}</text>
-                <text [attr.x]="n.flip ? -18 : 18" y="12" class="meta plain">{{ n.g.meta }}</text>
-              </g>
+              @if (top()) {
+                <text y="30" text-anchor="middle" class="name">{{ label(n.g.name) }}</text>
+                <text y="43" text-anchor="middle" class="meta plain">{{ n.g.meta }}</text>
+              } @else {
+                <g [attr.transform]="n.rot ? 'rotate(' + n.rot + ')' : null" [attr.text-anchor]="n.flip ? 'end' : null">
+                  <text [attr.x]="n.flip ? -18 : 18" y="-2" class="name">{{ label(n.g.name) }}</text>
+                  <text [attr.x]="n.flip ? -18 : 18" y="12" class="meta plain">{{ n.g.meta }}</text>
+                </g>
+              }
             } @else if (n.m) {
               <circle r="14" [class]="'halo ' + cls(n.m)" />
               <circle r="8" [class]="'core ' + cls(n.m)" />
-              <g [attr.transform]="n.rot ? 'rotate(' + n.rot + ')' : null" [attr.text-anchor]="n.flip ? 'end' : null">
-                <text [attr.x]="n.flip ? -16 : 16" y="-2" class="name">{{ label(n.m.name) }}</text>
-                <text [attr.x]="n.flip ? -16 : 16" y="12" class="meta">{{ cls(n.m) }}{{ since(n.m) }}</text>
-              </g>
+              @if (top()) {
+                <text y="28" text-anchor="middle" class="name">{{ label(n.m.name) }}</text>
+                <text y="41" text-anchor="middle" class="meta">{{ cls(n.m) }}{{ since(n.m) }}</text>
+              } @else {
+                <g [attr.transform]="n.rot ? 'rotate(' + n.rot + ')' : null" [attr.text-anchor]="n.flip ? 'end' : null">
+                  <text [attr.x]="n.flip ? -16 : 16" y="-2" class="name">{{ label(n.m.name) }}</text>
+                  <text [attr.x]="n.flip ? -16 : 16" y="12" class="meta">{{ cls(n.m) }}{{ since(n.m) }}</text>
+                </g>
+              }
             } @else {
               <circle r="15" class="root" />
               <path d="M-6 -5h12M-6 0h12M-6 5h12" class="root-ico" />
-              <text x="0" y="34" text-anchor="middle" class="name root-name">{{ title() }}</text>
+              <text x="0" [attr.y]="top() ? -22 : 34" text-anchor="middle" class="name root-name">{{ title() }}</text>
             }
           </g>
         }
@@ -97,22 +142,34 @@ export class StatusMapComponent {
   readonly ZOOM_MIN = ZOOM_MIN;
   readonly ZOOM_MAX = ZOOM_MAX;
   readonly round = Math.round;
-  readonly styles = [{ id: 'tree' as MapStyle, label: 'Tree' }, { id: 'circle' as MapStyle, label: 'Circle' }];
-  style = signal<MapStyle>(localStorage.getItem(MAP_STYLE_KEY) === 'circle' ? 'circle' : 'tree');
+  readonly BAR = BAR;
+  readonly RC = 2 * Math.PI * 15;
+  readonly styles = [{ id: 'tree' as MapStyle, label: 'Tree' }, { id: 'top' as MapStyle, label: 'Tree (top down)' }, { id: 'circle' as MapStyle, label: 'Circle' }];
+  style = signal<MapStyle>(this.styles.find((s) => s.id === localStorage.getItem(MAP_STYLE_KEY))?.id ?? 'tree');
+  top = computed(() => this.style() === 'top');
   zoom = signal(1);
   full = signal(false);
   drag: { x: number; y: number; left: number; top: number } | null = null;
   dragging = false;
   private moved = false;
-  private fittedWidth = 0;
+  private fittedSize = '';
+  showAll = signal(false);
+  private opened = signal(new Set<number>());
+  grouped = computed(() => this.showAll() || !!this.layout().grouped);
 
   constructor() {
-    // Circle maps are big: fit them when they first show or their size changes, not on every refresh
+    // Fit when the map first shows or its size changes, not on every refresh
     effect(() => {
-      const { width } = this.layout();
-      if (this.style() === 'circle' && width !== this.fittedWidth) setTimeout(() => this.fit());
-      this.fittedWidth = width;
+      const { width, height } = this.layout();
+      const size = `${this.style()}:${width}x${height}`;
+      if (size !== this.fittedSize) setTimeout(() => this.fit(this.style() !== 'circle'));
+      this.fittedSize = size;
     });
+  }
+
+  toggleAll(): void {
+    this.showAll.update((v) => !v);
+    this.opened.set(new Set());
   }
 
   private byId = computed(() => new Map(this.monitors().map((m) => [m.id, m])));
@@ -141,6 +198,7 @@ export class StatusMapComponent {
 
     let row = 0;
     let maxDepth = 0;
+    let maxX = 0;
     const seen = new Set<number>();
     const place = (node: MapNode) => {
       maxDepth = Math.max(maxDepth, node.depth);
@@ -149,17 +207,36 @@ export class StatusMapComponent {
         : PAD + row++ * ROW;
       return node;
     };
+    const leaf = (m: Monitor) => !(kids.get(m.id) ?? []).some((c) => !seen.has(c.id));
+    // Many services without dependents sit side by side in columns, so the map grows wide instead of tall
+    const columns = (ms: Monitor[], depth: number): MapNode[] => {
+      const cols = Math.ceil(ms.length / WRAP);
+      const rows = Math.ceil(ms.length / cols);
+      maxDepth = Math.max(maxDepth, depth);
+      const out = ms.map((m, i) => {
+        seen.add(m.id);
+        const x = X0 + depth * COL + Math.floor(i / rows) * COLW;
+        maxX = Math.max(maxX, x);
+        return { key: 'm' + m.id, m, g: null, depth, dim: !hits.has(m.id), x, y: PAD + (row + (i % rows)) * ROW, kids: [], bus: x - 22 };
+      });
+      row += rows;
+      return out;
+    };
+    const children = (ms: Monitor[], depth: number): MapNode[] => {
+      const todo = ms.filter((c) => !seen.has(c.id));
+      return todo.length > WRAP && todo.every(leaf) ? columns(todo, depth) : todo.map((c) => build(c, depth));
+    };
     const build = (m: Monitor, depth: number): MapNode => {
       seen.add(m.id);
       const node: MapNode = { key: 'm' + m.id, m, g: null, depth, dim: !hits.has(m.id), x: X0 + depth * COL, y: 0, kids: [] };
-      node.kids = (kids.get(m.id) ?? []).filter((c) => !seen.has(c.id)).map((c) => build(c, depth + 1));
+      node.kids = children(kids.get(m.id) ?? [], depth + 1);
       return place(node);
     };
     const top = kids.get(null) ?? [];
     const root: MapNode = { key: 'root', m: null, g: null, depth: 0, dim: false, x: X0, y: 0, kids: [] };
+    let grouped = false;
     if (this.projects().length) {
       // One node per project, colored by its worst service; problems first
-      const collapse = list.length > MAX_EXPANDED;
       const groups = this.projects()
         .map((p) => ({ p, all: this.monitors().filter((m) => (m.project_id ?? 0) === p.id) }))
         .filter((x) => x.all.length)
@@ -170,13 +247,25 @@ export class StatusMapComponent {
         if (!items.length) continue;
         const node: MapNode = { key: 'p' + p.id, m: null, g, depth: 1, dim: !all.some((m) => hits.has(m.id)),
           x: X0 + COL, y: 0, kids: [] };
-        if (collapse) items.forEach((m) => seen.add(m.id));
-        else node.kids = items.filter((c) => !seen.has(c.id)).map((c) => build(c, 2));
+        const inProject = list.filter((m) => (m.project_id ?? 0) === p.id);
+        if (inProject.length > GROUP_OVER && !this.showAll() && !this.opened().has(g.id)) {
+          grouped = true;
+          inProject.forEach((m) => seen.add(m.id));
+          // Problems stay visible on their own (top down: one icon for everything); healthy services become one node
+          const bad = this.top() ? [] : inProject.filter((m) => BAD.has(this.cls(m)));
+          const rest = inProject.filter((m) => !bad.includes(m));
+          node.kids = bad.length > WRAP ? columns(bad, 2)
+            : bad.map((m) => place({ key: 'm' + m.id, m, g: null, depth: 2, dim: !hits.has(m.id), x: X0 + 2 * COL, y: 0, kids: [] }));
+          if (rest.length) {
+            node.kids.push(place({ key: 's' + p.id, m: null, g: null, depth: 2, dim: !rest.some((m) => hits.has(m.id)),
+              x: X0 + 2 * COL, y: 0, kids: [], sum: this.summary(g.id, rest, bad.length > 0) }));
+          }
+        } else node.kids = children(items, 2);
         root.kids.push(place(node));
       }
       root.kids.push(...top.filter((m) => !seen.has(m.id)).map((m) => build(m, 1)));
     } else {
-      root.kids = top.map((m) => build(m, 1));
+      root.kids = children(top, 1);
     }
     place(root);
 
@@ -190,13 +279,62 @@ export class StatusMapComponent {
       }
     };
     walk(root);
-    const linkCls = (k: MapNode) => (k.g ? k.g.cls : this.cls(k.m!));
-    const links = edges.map(([n, k]) => {
+    // Top down swaps the axes: depth goes down, siblings go across
+    const vert = this.top();
+    const pt = (x: number, y: number) => (vert ? `${PAD + (y - PAD) * SX + LABEL / 2} ${PAD + 24 + (x - X0) * SY}` : `${x} ${y}`);
+    const linkCls = (k: MapNode) => (k.sum ? k.sum.cls : k.g ? k.g.cls : this.cls(k.m!));
+    const worst = (ks: MapNode[]) => ks.map(linkCls).reduce((w, c) => ((ORDER[c] ?? 9) < (ORDER[w] ?? 9) ? c : w));
+    const links: { d: string; cls: string }[] = [];
+    const buses = new Map<string, { n: MapNode; ks: MapNode[] }>();
+    for (const [n, k] of edges) {
+      if (k.bus !== undefined) {
+        const b = buses.get(n.key) ?? { n, ks: [] };
+        b.ks.push(k);
+        buses.set(n.key, b);
+        continue;
+      }
       const mx = (n.x + k.x) / 2;
-      return { d: `M${n.x} ${n.y}C${mx} ${n.y},${mx} ${k.y},${k.x} ${k.y}`, cls: linkCls(k) };
-    });
-    return { nodes, links, matched: hits.size, width: X0 + maxDepth * COL + LABEL, height: Math.max(row, 1) * ROW + PAD + 10 };
+      links.push({ d: `M${pt(n.x, n.y)}C${pt(mx, n.y)},${pt(mx, k.y)},${pt(k.x, k.y)}`, cls: linkCls(k) });
+    }
+    // Columns hang off one line above them: parent -> header line -> one trunk per column -> short stub per service
+    for (const { n, ks } of buses.values()) {
+      const head = ks[0].y - ROW / 2;
+      const trunks = [...new Set(ks.map((k) => k.bus!))];
+      const mx = (n.x + trunks[0]) / 2;
+      links.push({ d: `M${pt(n.x, n.y)}C${pt(mx, n.y)},${pt(mx, head)},${pt(trunks[0], head)}L${pt(trunks[trunks.length - 1], head)}`, cls: worst(ks) });
+      for (const t of trunks) {
+        const col = ks.filter((k) => k.bus === t);
+        links.push({ d: `M${pt(t, head)}L${pt(t, col[col.length - 1].y)}`, cls: worst(col) });
+        for (const k of col) links.push({ d: `M${pt(t, k.y)}L${pt(k.x, k.y)}`, cls: linkCls(k) });
+      }
+    }
+    const deep = Math.max(X0 + maxDepth * COL, maxX);
+    const rows = Math.max(row, 1);
+    if (vert) {
+      for (const n of nodes) [n.x, n.y] = pt(n.x, n.y).split(' ').map(Number);
+      return { nodes, links, matched: hits.size, grouped, width: rows * ROW * SX + LABEL, height: PAD + 24 + (deep - X0) * SY + 70 };
+    }
+    return { nodes, links, matched: hits.size, grouped, width: deep + LABEL, height: rows * ROW + PAD + 10 };
   });
+
+  /** One node for many services: count, status mix as text and as a small bar */
+  private summary(pid: number, list: Monitor[], more: boolean): Summary {
+    const counts = new Map<string, number>();
+    for (const m of list) counts.set(this.cls(m), (counts.get(this.cls(m)) ?? 0) + 1);
+    const order = [...counts.entries()].sort((a, b) => (ORDER[a[0]] ?? 9) - (ORDER[b[0]] ?? 9));
+    let x = 0;
+    const parts = order.map(([cls, n]) => {
+      const w = (n / list.length) * BAR;
+      const part = { cls, x, w: Math.max(w - 1, 1) };
+      x += w;
+      return part;
+    });
+    return {
+      pid, total: list.length, cls: order[0][0], parts,
+      label: `${more ? 'Other ' : ''}${list.length} services`,
+      meta: order.map(([cls, n]) => `${n} ${cls}`).join(' · '),
+    };
+  }
 
   /** Every matching service on one ring around the center, problems first */
   private circle(hits: Set<number>) {
@@ -217,14 +355,13 @@ export class StatusMapComponent {
       nodes.push({ key: 'm' + m.id, m, g: null, depth: 1, dim: false, x, y, kids: [], flip, rot: level ? 0 : (a * 180) / Math.PI + (flip ? 180 : 0) });
       links.push({ d: `M${c} ${c}L${x} ${y}`, cls: this.cls(m) });
     });
-    return { nodes, links, matched: hits.size, width: 2 * c, height: 2 * c };
+    return { nodes, links, matched: hits.size, grouped: false, width: 2 * c, height: 2 * c };
   }
 
   setStyle(v: MapStyle | null): void {
     const s = v ?? 'tree';
     this.style.set(s);
     localStorage.setItem(MAP_STYLE_KEY, s);
-    if (s === 'tree') this.zoom.set(1);
   }
 
   setZoom(z: number, anchor?: { x: number; y: number }): void {
@@ -245,13 +382,15 @@ export class StatusMapComponent {
     this.setZoom(this.zoom() * f);
   }
 
-  fit(): void {
+  /** readable: automatic fit stops at a zoom where names can still be read, then the map scrolls */
+  fit(readable = false): void {
     const el = this.box?.nativeElement;
     if (!el) return;
     const { width, height } = this.layout();
-    // The box shrinks with the map, so do not let its current height force a tiny zoom
-    const h = this.full() ? el.clientHeight : Math.max(el.clientHeight, 520);
-    const z = Math.min(this.full() ? 2 : 1, Math.max(ZOOM_MIN, Math.min((el.clientWidth - 4) / width, (h - 4) / height)));
+    // The box shrinks with the map, so fit to its maximum height rather than its current one
+    const max = parseFloat(getComputedStyle(el).maxHeight) || 520;
+    const h = this.full() ? el.clientHeight : Math.max(el.clientHeight, max - 4);
+    const z = Math.min(this.full() ? 2 : 1, Math.max(readable ? 0.6 : ZOOM_MIN, Math.min((el.clientWidth - 4) / width, (h - 4) / height)));
     this.zoom.set(z);
     setTimeout(() => el.scrollTo(0, 0));
   }
@@ -328,6 +467,7 @@ export class StatusMapComponent {
   open(n: MapNode): void {
     if (this.moved) return;
     if (n.m) this.router.navigate(['/monitors', n.m.id]);
+    else if (n.sum) this.opened.update((s) => new Set(s).add(n.sum!.pid));
     else if (n.g) this.pickProject.emit(n.g.id);
   }
 }

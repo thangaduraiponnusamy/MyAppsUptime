@@ -2,9 +2,10 @@ import { DatePipe, DecimalPipe, NgTemplateOutlet, formatDate } from '@angular/co
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { EMPTY, catchError, combineLatest, switchMap, timer } from 'rxjs';
+import { EMPTY, catchError, combineLatest, concatMap, from, switchMap, timer, toArray } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
+import { ConfirmService } from '../core/confirm.service';
 import { DashboardData, Monitor, MonitorStatus } from '../core/models';
 import { MonitorStore } from '../core/monitor-store.service';
 import { toEvents } from '../shared/activity';
@@ -209,18 +210,32 @@ const PAGE = 25;
             {{ statusLabel() }} <app-icon name="x" [size]="12" />
           </button>
         }
+        @if (auth.isAdmin() && matches().length) {
+          @if (selecting()) {
+            <span class="muted-strong">{{ picked().length }} selected</span>
+            <button class="btn danger" [disabled]="!picked().length || deleting()" (click)="deleteSelected()">Delete</button>
+            <button class="btn" (click)="stopSelecting()">Cancel</button>
+          } @else {
+            <button class="btn" (click)="selecting.set(true)" title="Select monitors to delete">Select</button>
+          }
+        }
       </div>
 
       <div class="mlist">
         <div class="mrow mhead">
-          <span></span><span>Monitor</span><span>Status</span><span class="hide-sm">For</span><span class="hide-sm">Uptime 24h</span>
+          <span class="caret-cell">@if (selecting()) {
+            <input type="checkbox" class="pick" title="Select all shown" [checked]="allPicked()" (change)="pickAll()" />
+          }</span><span>Monitor</span><span>Status</span><span class="hide-sm">For</span><span class="hide-sm">Uptime 24h</span>
           <span class="hide-sm">Response</span><span class="hide-md">Last 30 checks</span>
         </div>
         @if (sections(); as secs) {
           @for (s of secs; track s.key) {
             <div class="mrow mproj" role="button" tabindex="0" [attr.aria-expanded]="isProjectOpen(s)"
                  (click)="toggleProject(s)" (keydown.enter)="toggleProject(s)">
-              <span class="caret-cell"><span class="caret" [class.open]="isProjectOpen(s)"><app-icon name="arrow" [size]="14" /></span></span>
+              <span class="caret-cell">@if (selecting()) {
+                <input type="checkbox" class="pick" [title]="'Select all in ' + s.name" [checked]="sectionPicked(s)"
+                       (click)="$event.stopPropagation()" (change)="pickSection(s)" />
+              } @else { <span class="caret" [class.open]="isProjectOpen(s)"><app-icon name="arrow" [size]="14" /></span> }</span>
               <span class="m-name">
                 <span [class]="'dot ' + s.status"></span>
                 <span class="m-text"><b>{{ s.name }} <span class="count-badge">{{ s.count }}</span></b>
@@ -269,9 +284,12 @@ const PAGE = 25;
     </ng-template>
 
     <ng-template #row let-m let-g="group">
-      <a class="mrow" [class.child]="!g" [class.blocked]="isBlocked(m)" [routerLink]="['/monitors', m.id]">
+      <a class="mrow" [class.child]="!g" [class.blocked]="isBlocked(m)" [class.picked]="selected().has(m.id)"
+         [routerLink]="selecting() ? null : ['/monitors', m.id]" (click)="selecting() && pick(m.id)">
         <span class="caret-cell">
-          @if (g?.children.length) {
+          @if (selecting()) {
+            <input type="checkbox" class="pick" [checked]="selected().has(m.id)" (click)="$event.preventDefault()" tabindex="-1" />
+          } @else if (g?.children.length) {
             <button class="caret" [class.open]="isOpen(g)" (click)="toggle(g, $event)"
                     [title]="isOpen(g) ? 'Hide dependents' : 'Show dependents'"><app-icon name="arrow" [size]="14" /></button>
           } @else if (!g) { <app-icon class="child-ico" name="child" [size]="14" /> }
@@ -322,6 +340,10 @@ export class DashboardComponent {
   limit = signal(PAGE);
   private openState = signal(new Map<number, boolean>());
   private projectOpen = signal(new Map<number, boolean>());
+  private confirm = inject(ConfirmService);
+  selecting = signal(false);
+  selected = signal(new Set<number>());
+  deleting = signal(false);
 
   private rangeLabel = computed(() => rangeLabel(this.hours(), this.custom()));
   rangeText = computed(() => (this.custom() ? this.rangeLabel() : `last ${this.rangeLabel()}`));
@@ -434,7 +456,7 @@ export class DashboardComponent {
   tags = computed(() => [...new Set(this.scoped().flatMap((m) => m.tags))].sort());
   tagOptions = computed<Option<string | null>[]>(() => [{ id: null, label: 'All tags' }, ...this.tags().map((t) => ({ id: t, label: '#' + t }))]);
 
-  private matches = computed(() => {
+  matches = computed(() => {
     const q = this.query().toLowerCase();
     const t = this.tag();
     const s = this.status();
@@ -522,6 +544,51 @@ export class DashboardComponent {
     const next = new Map(this.projectOpen());
     next.set(s.key, !this.isProjectOpen(s));
     this.projectOpen.set(next);
+  }
+
+  // Only monitors still shown by the filters count as selected
+  picked = computed(() => this.matches().filter((m) => this.selected().has(m.id)));
+  allPicked = computed(() => this.picked().length === this.matches().length);
+  private sectionIds = (s: Section) => s.groups.flatMap((g) => [g.root.id, ...g.children.map((c) => c.id)]);
+
+  private setPicked(ids: number[], on: boolean): void {
+    const next = new Set(this.selected());
+    for (const id of ids) on ? next.add(id) : next.delete(id);
+    this.selected.set(next);
+  }
+
+  pick(id: number): void { this.setPicked([id], !this.selected().has(id)); }
+  pickAll(): void { this.setPicked(this.matches().map((m) => m.id), !this.allPicked()); }
+  sectionPicked(s: Section): boolean { return this.sectionIds(s).every((id) => this.selected().has(id)); }
+  pickSection(s: Section): void { this.setPicked(this.sectionIds(s), !this.sectionPicked(s)); }
+
+  stopSelecting(): void {
+    this.selecting.set(false);
+    this.selected.set(new Set());
+  }
+
+  async deleteSelected(): Promise<void> {
+    const list = this.picked();
+    const n = list.length;
+    const ok = await this.confirm.ask({
+      title: `Delete ${n} ${n === 1 ? 'monitor' : 'monitors'}?`,
+      message: `You are about to delete ${n === 1 ? `"${list[0].name}"` : `${n} monitors`}.`,
+      details: [
+        ...list.slice(0, 8).map((m) => m.name),
+        ...(n > 8 ? [`and ${n - 8} more`] : []),
+        'All their checks, incidents and uptime history are deleted.',
+      ],
+      typeToConfirm: 'delete',
+      action: n === 1 ? 'Delete monitor' : `Delete ${n} monitors`,
+    });
+    if (!ok) return;
+    this.deleting.set(true);
+    // One at a time keeps the database calm
+    from(list).pipe(concatMap((m) => this.api.deleteMonitor(m.id)), toArray()).subscribe({
+      next: () => this.stopSelecting(),
+      complete: () => { this.deleting.set(false); this.store.refresh(); },
+      error: () => { this.deleting.set(false); this.store.refresh(); },
+    });
   }
 
   constructor() {
