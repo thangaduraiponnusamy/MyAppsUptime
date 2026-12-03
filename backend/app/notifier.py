@@ -222,17 +222,26 @@ def build_email(alert: Alert, sender: str, recipients: list[str]) -> EmailMessag
         f'<td style="padding:6px 0;color:#0f172a">{escape(v)}</td></tr>'
         for k, v in alert.facts()
     )
-    # Outlook for Windows ignores padding/margin on links: each button is its own small table, floated left
-    buttons = "".join(
-        f'<table role="presentation" align="left" cellpadding="0" cellspacing="0" border="0"><tr>'
-        f'<td style="padding:0 8px 8px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
-        f'<td bgcolor="{bg}" style="background:{bg};border:1px solid {line};border-radius:6px;padding:9px 16px;'
+    styles = [("#007993", "#007993", "#ffffff") if i == 0 else ("#ffffff", "#cbd5e1", "#0f172a")
+              for i in range(len(alert.buttons()))]
+    links = "".join(
+        f'<a href="{escape(u)}" style="display:inline-block;margin:0 8px 8px 0;padding:9px 16px;border-radius:6px;'
+        f'text-decoration:none;font-weight:600;background:{bg};border:1px solid {line};color:{fg}">{escape(t)}</a>'
+        for (t, u), (bg, line, fg) in zip(alert.buttons(), styles)
+    )
+    # Outlook for Windows ignores padding and margin here, so it gets a table with fixed-width side cells
+    edge = 'width="16" bgcolor="{bg}" style="font-size:1px;line-height:1px;border-top:1px solid {line};border-bottom:1px solid {line};{side}"'
+    cells = '<td width="8" style="font-size:1px;line-height:1px">&nbsp;</td>'.join(
+        f'<td {edge.format(bg=bg, line=line, side=f"border-left:1px solid {line}")}>&nbsp;</td>'
+        f'<td bgcolor="{bg}" style="padding:9px 0;border-top:1px solid {line};border-bottom:1px solid {line};'
         f'font-family:Segoe UI,Arial,sans-serif;font-size:14px;white-space:nowrap">'
         f'<a href="{escape(u)}" style="color:{fg};text-decoration:none;font-weight:600">'
-        f'<span style="color:{fg}">{escape(t)}</span></a></td></tr></table></td></tr></table>'
-        for i, (t, u) in enumerate(alert.buttons())
-        for bg, line, fg in [("#007993", "#007993", "#ffffff") if i == 0 else ("#ffffff", "#cbd5e1", "#0f172a")]
+        f'<span style="color:{fg}">{escape(t)}</span></a></td>'
+        f'<td {edge.format(bg=bg, line=line, side=f"border-right:1px solid {line}")}>&nbsp;</td>'
+        for (t, u), (bg, line, fg) in zip(alert.buttons(), styles)
     )
+    buttons = (f'<!--[if mso]><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>{cells}'
+               f'</tr></table><![endif]--><!--[if !mso]><!-->{links}<!--<![endif]-->') if links else ""
     footer = (f'Sent by MyAppsUptime on <a href="{escape(alert.app_url)}" style="color:#64748b">{escape(alert.server)}</a>'
               if alert.app_url else "Sent by MyAppsUptime")
     msg.add_alternative(
