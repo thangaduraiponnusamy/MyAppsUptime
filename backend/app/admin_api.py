@@ -16,10 +16,11 @@ from . import audit as audit_log
 from . import access, backup, dnscache, login_guard, notifier, tenancy
 from .api import DEFAULT_PROJECT, default_project
 from .auth import (ACCOUNT_LOCK_AFTER, ACCOUNT_LOCK_MIN, LOGIN_IP_PER_MIN, LOGIN_USER_PER_MIN, RESET_MIN, SUPER_NAME,
-                   Principal, bearer, can_open_tenants, check_lock, client_ip, create_reset_token, create_session, current_user,
+                   Principal, bearer, can_open_tenants, check_lock, clear_fails, client_ip, create_email_code,
+                   create_reset_token, create_session, current_user,
                    end_all_sessions, end_session, get_db, hash_password, rate_limit, record_fail,
-                   require_admin, require_super, require_user, token_tenant, use_reset_token, verify_password,
-                   visible_monitor_ids)
+                   require_admin, require_super, require_user, token_tenant, use_email_code, use_reset_token,
+                   verify_password, visible_monitor_ids)
 from .config import APP_VERSION, SERVER_ENV, get_setting, put_setting
 from .models import (AlertEvent, AuditEvent, AuthToken, Heartbeat, Incident, IncidentAck, LoginEvent, Machine, Monitor,
                      NotificationChannel, Project, PushSubscription, User, VmJob, aware, utcnow)
@@ -58,10 +59,11 @@ def _me(db: Session, user: Principal) -> MeOut:
     """db is the tenant being worked on; the account itself lives in the user's home tenant."""
     with tenancy.session_for(user.tenant) as home:
         row = home.get(User, user.id) if user.id else None
-        name, email = (row.name, row.email) if row else ("", None)
+        name, email, verified = (row.name, row.email, row.email_verified) if row else ("", None, False)
         picked = row.alert_channels if row else None
         options = _alert_options(home)
     return MeOut(id=user.id, username=user.username, role=user.role, name=name, email=email,
+                 email_verified=bool(email and verified),
                  must_change_password=user.must_change_password, alert_channels=picked, alert_options=options,
                  refresh_sec=get_setting(db, "general")["refresh_sec"],
                  tenant=user.tenant, tenant_name=tenancy.name(user.tenant),
@@ -246,7 +248,7 @@ async def forgot_password(body: ForgotIn, request: Request):
         user = db.scalar(select(User).where(
             (func.lower(User.username) == name) | (func.lower(User.email) == name),
             User.role == "superadmin", User.active.is_(True)))
-        if user is not None and user.email and _email_reset_ready(db):
+        if user is not None and user.email and user.email_verified and _email_reset_ready(db):
             smtp, app_url = get_setting(db, "smtp"), notifier.server_url(get_setting(db, "general"))
             token = create_reset_token(db, user)
             error = await notifier.send_text(
@@ -319,9 +321,59 @@ def my_email(body: EmailIn, request: Request, user: Principal = Depends(current_
     with tenancy.session_for(user.tenant) as home:
         _unique_email(home, body.email, user.id)
         row = _get(home, User, user.id)
-        row.email = body.email or None
+        if (body.email or None) != row.email:
+            row.email, row.email_verified = body.email or None, False
+            home.execute(delete(AuthToken).where(AuthToken.user_id == row.id, AuthToken.kind == "email"))
         audit_log.record(home, request, user.username, "updated", "account", user.username, "email", user.id)
         home.commit()
+    return _me(db, user)
+
+
+@auth.post("/email/code")
+async def send_email_code(user: Principal = Depends(current_user)):
+    """Mail a one-time code to the super admin's email; it is verified once the code is entered."""
+    if not user.is_super:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Ask your admin to change your email")
+    rate_limit(f"email-code|{user.id}", 3)
+    with tenancy.session_for(user.tenant) as home:
+        row = _get(home, User, user.id)
+        if not row.email:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Save an email first")
+        smtp = get_setting(home, "smtp")
+        if not notifier.smtp_ready(smtp):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Set up the email server in Settings > Notifications first")
+        minutes = get_setting(home, "general")["email_code_min"]
+        code, email, name = create_email_code(home, row, minutes), row.email, row.name or row.username
+    error = await notifier.send_text(
+        smtp, [email], f"MyAppsUptime code: {code}",
+        f"Hello {name},\n\nYour code to verify this email is {code}\n\nIt works once and expires in {minutes} minutes.\n"
+        "If you did not ask for this, you can ignore this email.")
+    if error:
+        log.warning("Email code for %s failed: %s", user.username, error)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not send the email. Check the email server.")
+    return {"sent_to": email, "minutes": minutes}
+
+
+class EmailCodeIn(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+@auth.post("/email/verify", response_model=MeOut)
+def verify_email(body: EmailCodeIn, request: Request, user: Principal = Depends(current_user),
+                 db: Session = Depends(get_db)):
+    if not user.is_super:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Ask your admin to change your email")
+    key = f"email-verify|{user.id}"
+    check_lock(key)
+    with tenancy.session_for(user.tenant) as home:
+        row = _get(home, User, user.id)
+        if not row.email or not use_email_code(home, row, body.code):
+            record_fail(key)
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Wrong or expired code")
+        row.email_verified = True
+        audit_log.record(home, request, user.username, "verified", "account", user.username, "email", user.id)
+        home.commit()
+    clear_fails(key)
     return _me(db, user)
 
 

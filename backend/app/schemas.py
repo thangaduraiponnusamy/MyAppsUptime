@@ -545,6 +545,7 @@ class MeOut(BaseModel):
     username: str
     name: str = ""
     email: str | None = None
+    email_verified: bool = False
     role: Role
     must_change_password: bool
     refresh_sec: int
@@ -636,6 +637,7 @@ class GeneralSettings(BaseModel):
     expiry_warn_days: list[Annotated[int, Field(ge=1, le=365)]] = Field(default_factory=lambda: [30, 14, 7], max_length=5)
     domain_expiry: bool = True
     audit_keep_days: int = Field(default=365, ge=30, le=3650)
+    email_code_min: int = Field(default=5, ge=1, le=10)  # NIST 800-63B: emailed codes at most 10 minutes
 
     @field_validator("expiry_warn_days")
     @classmethod

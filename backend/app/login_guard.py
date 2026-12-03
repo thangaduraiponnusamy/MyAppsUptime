@@ -94,8 +94,10 @@ def notify_admins(tenant: str, key: str, subject: str, lines: list[str]) -> None
         if not tenancy.exists(slug):
             continue
         with tenancy.session_for(slug) as db:
-            emails += [e for e in db.scalars(select(User.email).where(
-                User.role == role, User.active.is_(True), User.email.is_not(None))) if e and e not in emails]
+            query = select(User.email).where(User.role == role, User.active.is_(True), User.email.is_not(None))
+            if role == "superadmin":
+                query = query.where(User.email_verified.is_(True))
+            emails += [e for e in db.scalars(query) if e and e not in emails]
     if not emails or _throttled(key):
         return
     smtp, general = config
@@ -270,7 +272,7 @@ def read_token(token: str) -> dict | None:
 
 
 def new_place_email(slug: str, user: User, ip: str, device: str) -> None:
-    if not user.email:
+    if not user.email or (lock_exempt(slug, user) and not user.email_verified):
         return
     config = _mail_config(slug)
     if config is None:

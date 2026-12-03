@@ -71,6 +71,12 @@ const modernZone = (z: string) => RENAMED[z] ?? z;
           <input type="number" min="30" max="3650" [(ngModel)]="form.audit_keep_days" [disabled]="!canChange()" />
           <small class="muted">30 to 3650. Default 365. Kept for audits (e.g. ISO 27001); older entries are deleted.</small>
         </label>
+        @if (auth.onMaster()) {
+          <label>Email code valid for (minutes)
+            <input type="number" min="1" max="10" [(ngModel)]="form.email_code_min" [disabled]="!canChange()" />
+            <small class="muted">1 to 10. Default 5. Code that verifies the super admin's email.</small>
+          </label>
+        }
       </div>
       @if (!auth.onMaster()) {
       <h3>Alerts</h3>
@@ -136,6 +142,7 @@ export class GeneralSettingsComponent {
   form: GeneralSettings = {
     app_url: '', timezone: '', refresh_sec: 5, retention_value: 1, retention_unit: 'years',
     down_after_checks: 3, expiry_warn_days: [30, 14, 7], domain_expiry: true, audit_keep_days: 365,
+    email_code_min: 5,
   };
   warnDays = '30, 14, 7';
   notice = signal('');
@@ -165,7 +172,7 @@ export class GeneralSettingsComponent {
     this.api.saveGeneral({
       ...this.form, refresh_sec: Number(this.form.refresh_sec), retention_value: Number(this.form.retention_value),
       down_after_checks: Number(this.form.down_after_checks), expiry_warn_days: days,
-      audit_keep_days: Number(this.form.audit_keep_days),
+      audit_keep_days: Number(this.form.audit_keep_days), email_code_min: Number(this.form.email_code_min),
     }).subscribe({
       next: (g) => {
         this.setForm(g);

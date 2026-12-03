@@ -1,7 +1,7 @@
 import pytest
 from conftest import MAIN, auth, new_tenant
 
-from app import tenancy
+from app import notifier, tenancy
 from app.config import put_setting
 
 
@@ -46,6 +46,30 @@ def test_super_admin_sets_own_email(client, su, root):
     assert client.put("/api/auth/email", json={"email": "bad"}, headers=root).status_code == 422
     r = client.put("/api/auth/email", json={"email": "root@example.com"}, headers=root)
     assert r.status_code == 200 and r.json()["email"] == "root@example.com"
+    client.put("/api/auth/email", json={"email": ""}, headers=root)
+
+
+def test_super_admin_verifies_email_with_code(client, su, root, monkeypatch):
+    sent = []
+
+    async def fake_send(smtp, to, subject, body):
+        sent.append(subject.rsplit(" ", 1)[-1])
+    monkeypatch.setattr(notifier, "send_text", fake_send)
+    monkeypatch.setattr(notifier, "smtp_ready", lambda smtp: True)
+    me = client.put("/api/auth/email", json={"email": "root@example.com"}, headers=root).json()
+    assert me["email_verified"] is False
+    assert client.post("/api/auth/email/code", headers=su).status_code == 403
+    r = client.post("/api/auth/email/code", headers=root)
+    assert r.status_code == 200 and r.json()["minutes"] == 5
+    wrong = "000000" if sent[-1] != "000000" else "111111"
+    assert client.post("/api/auth/email/verify", json={"code": wrong}, headers=root).status_code == 400
+    r = client.post("/api/auth/email/verify", json={"code": sent[-1]}, headers=root)
+    assert r.status_code == 200 and r.json()["email_verified"] is True
+    # A code works once
+    assert client.post("/api/auth/email/verify", json={"code": sent[-1]}, headers=root).status_code == 400
+    # A new address must be verified again
+    me = client.put("/api/auth/email", json={"email": "other@example.com"}, headers=root).json()
+    assert me["email_verified"] is False
     client.put("/api/auth/email", json={"email": ""}, headers=root)
 
 

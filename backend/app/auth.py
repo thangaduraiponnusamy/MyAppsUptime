@@ -152,6 +152,28 @@ def use_reset_token(db: Session, token: str) -> User | None:
     return user if user and user.active else None
 
 
+def _code_hash(user: User, code: str) -> str:
+    return _token_hash(f"email|{user.id}|{user.email}|{code}")
+
+
+def create_email_code(db: Session, user: User, minutes: int) -> str:
+    """6-digit code that confirms the user's current email; a new code replaces the old one."""
+    code = f"{secrets.randbelow(10**6):06d}"
+    db.execute(delete(AuthToken).where(AuthToken.user_id == user.id, AuthToken.kind == "email"))
+    db.add(AuthToken(token_hash=_code_hash(user, code), user_id=user.id, kind="email",
+                     expires_at=utcnow() + timedelta(minutes=minutes)))
+    db.commit()
+    return code
+
+
+def use_email_code(db: Session, user: User, code: str) -> bool:
+    row = db.get(AuthToken, _code_hash(user, code))
+    if row is None or row.kind != "email" or row.user_id != user.id or aware(row.expires_at) <= utcnow():
+        return False
+    db.delete(row)
+    return True
+
+
 def end_session(db: Session, token: str) -> None:
     db.execute(delete(AuthToken).where(AuthToken.token_hash == _token_hash(token)))
     db.commit()

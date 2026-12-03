@@ -171,6 +171,7 @@ export interface Me {
   username: string;
   name: string;
   email: string | null;
+  email_verified?: boolean;
   role: Role;
   must_change_password: boolean;
   refresh_sec: number;
@@ -346,6 +347,7 @@ export interface GeneralSettings {
   expiry_warn_days: number[];
   domain_expiry: boolean;
   audit_keep_days: number;
+  email_code_min: number;
 }
 
 /** Whole server (super admin): daily backup, DNS cache, monitor targets. */

@@ -124,6 +124,14 @@ export class AuthService {
     return this.http.put<Me>('/api/auth/email', { email }).pipe(tap((me) => this.user.set(me)));
   }
 
+  sendEmailCode(): Observable<{ sent_to: string; minutes: number }> {
+    return this.http.post<{ sent_to: string; minutes: number }>('/api/auth/email/code', {});
+  }
+
+  verifyEmail(code: string): Observable<Me> {
+    return this.http.post<Me>('/api/auth/email/verify', { code }).pipe(tap((me) => this.user.set(me)));
+  }
+
   changePassword(current: string, next: string): Observable<Me> {
     return this.http.post<Me>('/api/auth/password', { current, new: next }).pipe(tap((me) => this.user.set(me)));
   }

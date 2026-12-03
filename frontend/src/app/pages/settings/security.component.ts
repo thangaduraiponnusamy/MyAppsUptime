@@ -29,12 +29,31 @@ import { DayRange, RangePickerComponent, rangeQuery } from '../../shared/range-p
       @if (auth.isSuper()) {
         <form class="s-fields" (ngSubmit)="saveEmail()">
           <label>Email for security alerts
-            <input name="email" type="email" [(ngModel)]="email" placeholder="you@example.com" autocomplete="email" /></label>
+            <input name="email" type="email" [(ngModel)]="email" placeholder="you@example.com" autocomplete="email" />
+            @if (auth.user()?.email) {
+              <span>@if (auth.user()?.email_verified) { <span class="pill up">Verified</span> }
+                @else { <span class="pill down">Not verified</span> }</span>
+            }
+          </label>
           <div class="row full">
             <button class="btn primary">Save email</button>
+            @if (auth.user()?.email && !auth.user()?.email_verified) {
+              <button type="button" class="btn" (click)="sendCode()">Send code</button>
+            }
             @if (emailNotice()) { <span class="muted">{{ emailNotice() }}</span> }
           </div>
         </form>
+        @if (auth.user()?.email && !auth.user()?.email_verified) {
+          <p class="muted">Security alerts and password reset emails go only to a verified email.
+            Click "Send code" and enter the 6-digit code from the email.</p>
+          @if (codeSent()) {
+            <form class="row" (ngSubmit)="verify()">
+              <input name="code" [(ngModel)]="code" inputmode="numeric" maxlength="6" placeholder="6-digit code"
+                     autocomplete="one-time-code" style="width: 10rem" />
+              <button class="btn primary" [disabled]="!isCode()">Verify</button>
+            </form>
+          }
+        }
       }
     </section>
 
@@ -247,6 +266,8 @@ export class SecuritySettingsComponent {
   sessionNotice = signal('');
   email = '';
   emailNotice = signal('');
+  code = '';
+  codeSent = signal(false);
   current = '';
   next = '';
   repeat = '';
@@ -301,8 +322,35 @@ export class SecuritySettingsComponent {
   }
 
   saveEmail(): void {
+    const changed = (this.email.trim() || null) !== (this.auth.user()?.email ?? null);
     this.auth.setEmail(this.email.trim() || null).subscribe({
-      next: () => this.emailNotice.set('Saved.'),
+      next: (me) => {
+        this.emailNotice.set('Saved.');
+        if (changed) this.codeSent.set(false);
+        if (changed && me.email) this.sendCode();
+      },
+      error: (e) => this.emailNotice.set(errorText(e)),
+    });
+  }
+
+  sendCode(): void {
+    this.auth.sendEmailCode().subscribe({
+      next: (r) => {
+        this.codeSent.set(true);
+        this.code = '';
+        this.emailNotice.set(`Code sent to ${r.sent_to}. It expires in ${r.minutes} minutes.`);
+      },
+      error: (e) => this.emailNotice.set(errorText(e)),
+    });
+  }
+
+  isCode(): boolean {
+    return /^\d{6}$/.test(this.code.trim());
+  }
+
+  verify(): void {
+    this.auth.verifyEmail(this.code.trim()).subscribe({
+      next: () => { this.codeSent.set(false); this.code = ''; this.emailNotice.set('Email verified.'); },
       error: (e) => this.emailNotice.set(errorText(e)),
     });
   }

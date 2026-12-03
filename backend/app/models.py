@@ -203,6 +203,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(60), unique=True)
     name: Mapped[str] = mapped_column(String(120), default="")
     email: Mapped[str | None] = mapped_column(String(200))
+    email_verified: Mapped[bool] = mapped_column(default=False)  # confirmed with an emailed code
     role: Mapped[str] = mapped_column(String(20), default="reader")  # superadmin | admin | contributor | reader
     monitor_ids: Mapped[list] = mapped_column(JSON, default=list)  # extra services outside the user's projects
     alert_channels: Mapped[list | None] = mapped_column(JSON)  # channel ids, -1 = email; None = all
@@ -278,7 +279,7 @@ class AuthToken(Base):
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(10), default="session")  # session | reset
+    kind: Mapped[str] = mapped_column(String(10), default="session")  # session | reset | email
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

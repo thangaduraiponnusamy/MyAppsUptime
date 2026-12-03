@@ -12,7 +12,8 @@ log = logging.getLogger(__name__)
 
 DEFAULTS = {
     "general": {"app_url": "", "timezone": "", "refresh_sec": 5, "retention_value": 1, "retention_unit": "years",
-                "down_after_checks": 3, "expiry_warn_days": [30, 14, 7], "domain_expiry": True, "audit_keep_days": 365},
+                "down_after_checks": 3, "expiry_warn_days": [30, 14, 7], "domain_expiry": True, "audit_keep_days": 365,
+                "email_code_min": 5},
     "smtp": {"host": "", "port": 587, "security": "starttls", "username": "", "password": "", "from_addr": ""},
     # per tenant single sign-on
     "auth0": {"enabled": False, "domain": "", "client_id": "", "client_secret": "", "connection": "", "label": ""},
