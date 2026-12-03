@@ -86,27 +86,34 @@ def _send_one(sub: PushSubscription, payload: dict) -> int | None:
     return None
 
 
-async def send_to(tenant: str, user_ids: set[int] | None, payload: dict) -> tuple[int, list[str]]:
+async def send_to(tenant: str, user_ids: set[int] | None, payload: dict,
+                  sent: list[dict] | None = None) -> tuple[int, list[str]]:
     """Send to the subscriptions of these users (None = all). Gone subscriptions (404/410) are removed."""
+    sent = [] if sent is None else sent
     with tenancy.session_for(tenant) as db:
         query = select(PushSubscription)
         if user_ids is not None:
             query = query.where(PushSubscription.user_id.in_(user_ids))
         subs = db.scalars(query).all()
-    sent, errors, gone = 0, [], []
+        names = dict(db.execute(select(User.id, User.username)).all())
+    count, errors, gone = 0, [], []
     for sub in subs:
         code = await asyncio.to_thread(_send_one, sub, payload)
+        to = f"{names.get(sub.user_id, '?')} ({sub.device or 'device'})"
         if code is None:
-            sent += 1
+            count += 1
+            sent.append({"channel": "push", "to": to, "error": ""})
         elif code in (404, 410):
             gone.append(sub.id)
+            sent.append({"channel": "push", "to": to, "error": "Device unsubscribed"})
         else:
             errors.append(f"Push: HTTP {code}" if code else "Push: failed")
+            sent.append({"channel": "push", "to": to, "error": f"HTTP {code}" if code else "failed"})
     if gone:
         with tenancy.session_for(tenant) as db:
             db.execute(delete(PushSubscription).where(PushSubscription.id.in_(gone)))
             db.commit()
-    return sent, errors
+    return count, errors
 
 
 def allowed_users(db, m: Monitor) -> set[int]:
@@ -117,7 +124,8 @@ def allowed_users(db, m: Monitor) -> set[int]:
             if u.role in ("admin", "superadmin") or u.id in members or m.id in (u.monitor_ids or [])}
 
 
-async def notify_monitor(tenant: str, monitor_id: int, alert) -> tuple[int, list[str]]:
+async def notify_monitor(tenant: str, monitor_id: int, alert,
+                         sent: list[dict] | None = None) -> tuple[int, list[str]]:
     if alert.status not in PUSH_STATUSES:
         return 0, []
     with tenancy.session_for(tenant) as db:
@@ -129,7 +137,7 @@ async def notify_monitor(tenant: str, monitor_id: int, alert) -> tuple[int, list
         users = allowed_users(db, m)
     payload = {"title": alert.title, "body": alert.message or "", "tag": f"monitor-{monitor_id}",
                "url": f"/monitors/{monitor_id}"}
-    return await send_to(tenant, users, payload)
+    return await send_to(tenant, users, payload, sent)
 
 
 def _own(user: Principal) -> Principal:

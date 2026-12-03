@@ -23,6 +23,21 @@ interface Row {
   message: string;
   sentTo: string;
   errors: string;
+  who: { label: string; list: { to: string; error: string }[] }[];
+}
+
+const CHANNELS: Record<string, string> = {
+  email: 'Email', teams: 'Teams', slack: 'Slack', telegram: 'Telegram', discord: 'Discord',
+  googlechat: 'Google Chat', ntfy: 'ntfy', webhook: 'Webhook', push: 'Push',
+};
+
+function groupWho(list: AlertEvent['recipients']): Row['who'] {
+  const groups = new Map<string, { to: string; error: string }[]>();
+  for (const r of list ?? []) {
+    const label = CHANNELS[r.channel] ?? r.channel;
+    groups.set(label, [...(groups.get(label) ?? []), { to: r.to, error: r.error }]);
+  }
+  return [...groups].map(([label, l]) => ({ label, list: l }));
 }
 
 const ICONS: Record<string, string> = { up: 'trend-up', down: 'trend-down', degraded: 'activity', warning: 'alert' };
@@ -43,9 +58,11 @@ function toRows(list: AlertEvent[]): Row[] {
       detail = end ? `${label} for ${short(a.created_at, end)}`
         : a.status === 'up' ? `Up for ${short(a.created_at)} · running` : `Still ${a.status} · ${short(a.created_at)}`;
     }
-    const sentTo = a.sent_to === null ? '--' : a.sent_to.length ? a.sent_to.join(', ') : 'No channel';
+    const who = groupWho(a.recipients);
+    const sentTo = who.length ? who.map((g) => `${g.label} ${g.list.length}`).join(' · ')
+      : a.sent_to === null ? '--' : a.sent_to.length ? a.sent_to.join(', ') : 'No channel';
     return { key: a.id, monitorId: a.monitor_id, name: a.name, kind: a.status, at: a.created_at, detail,
-             message: a.message, sentTo, errors: a.errors };
+             message: a.message, sentTo, errors: a.errors, who };
   });
 }
 
@@ -91,9 +108,24 @@ function toRows(list: AlertEvent[]): Row[] {
               <span><span [class]="'pill ' + e.kind">{{ label(e.kind) }}</span></span>
               <span class="num muted-strong">{{ e.at | date: 'MMM d, HH:mm:ss' }}</span>
               <span class="hide-sm evt-dur">{{ e.detail }}</span>
-              <span class="hide-md evt-dur" [class.text-down]="e.errors" [title]="e.errors ? 'Failed: ' + e.errors : e.sentTo">{{ e.sentTo }}@if (e.errors) { (failed)}</span>
+              <span class="hide-md evt-dur" [class.text-down]="e.errors" [title]="e.errors ? 'Failed: ' + e.errors : e.sentTo">
+                @if (e.who.length) {
+                  <span role="button" style="cursor: pointer; text-decoration: underline" title="Show who got it"
+                        (click)="$event.preventDefault(); $event.stopPropagation(); open.set(open() === e.key ? 0 : e.key)">{{ e.sentTo }} {{ open() === e.key ? '▴' : '▾' }}</span>
+                } @else { {{ e.sentTo }} }@if (e.errors) { (failed)}</span>
               <span class="hide-md evt-dur" [title]="e.message">{{ e.message || '--' }}</span>
             </a>
+            @if (open() === e.key) {
+              <div class="evt-who" style="padding: 6px 12px 10px">
+                @for (g of e.who; track g.label) {
+                  <div><b>{{ g.label }}:</b>
+                    @for (r of g.list; track $index) {
+                      <span class="tag" [class.text-down]="r.error" [title]="r.error ? 'Failed: ' + r.error : 'Sent'">{{ r.to }}@if (r.error) { (failed)}</span>
+                    }
+                  </div>
+                }
+              </div>
+            }
           }
         </div>
         @if (filtered().length > limit()) {
@@ -128,6 +160,7 @@ export class ActivityComponent {
   custom = signal<DayRange | null>(null);
   alerts = signal<AlertEvent[]>([]);
   query = signal('');
+  open = signal(0);
   kind = signal<string>('all');
   project = this.store.project;
   limit = signal(this.page());

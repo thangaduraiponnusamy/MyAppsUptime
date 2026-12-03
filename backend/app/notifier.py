@@ -313,8 +313,10 @@ async def send_text(smtp: dict | None, recipients: list[str], subject: str, body
 
 
 async def send(channels: list[NotificationChannel], alert: Alert, emails: list[str] | None = None,
-               smtp: dict | None = None) -> list[str]:
-    """Deliver an alert to webhook channels and email recipients. Returns error messages."""
+               smtp: dict | None = None, sent: list[dict] | None = None) -> list[str]:
+    """Deliver an alert to webhook channels and email recipients. Returns error messages.
+    sent gets one {channel, to, error} per recipient (channel names and addresses only, never URLs)."""
+    sent = [] if sent is None else sent
     errors: list[str] = []
     recipients = list(emails or [])
     hooks = []
@@ -331,9 +333,10 @@ async def send(channels: list[NotificationChannel], alert: Alert, emails: list[s
                 try:
                     if channel.type == "telegram":
                         await _send_telegram(client, channel, alert)
-                        continue
-                    resp = await client.post(endpoint(channel), json=build_payload(channel, alert))
-                    resp.raise_for_status()
+                    else:
+                        resp = await client.post(endpoint(channel), json=build_payload(channel, alert))
+                        resp.raise_for_status()
+                    sent.append({"channel": channel.type, "to": channel.name, "error": ""})
                 except (httpx.HTTPError, RuntimeError) as exc:
                     # httpx error texts contain the URL, which holds the channel's secret token
                     if isinstance(exc, httpx.HTTPStatusError):
@@ -342,7 +345,10 @@ async def send(channels: list[NotificationChannel], alert: Alert, emails: list[s
                         exc = type(exc).__name__
                     log.warning("Notification '%s' failed: %s", channel.name, exc)
                     errors.append(f"{channel.name}: {exc}")
+                    sent.append({"channel": channel.type, "to": channel.name, "error": str(exc)[:200]})
     error = await send_email(smtp, alert, recipients)
     if error:
         errors.append(error)
+    sent += [{"channel": "email", "to": r, "error": (error or "")[:200]}
+            for r in sorted({r.strip() for r in recipients if r and r.strip()})]
     return errors

@@ -118,6 +118,8 @@ flowchart TD
 2. **User level** (Settings > Security > My alerts, or an admin in Users > Alerts by): each user picks how they get alerts: Email and/or the tenant's channels (Telegram, Teams, ...). All are on by default. A shared channel is skipped only when every user of that service turned it off.
 3. A service that is down because the service it depends on is down does not send its own alert.
 
+**See who got an alert:** open **Alerts** and click the **Sent to** cell (admins). It lists every Teams / Telegram / Slack channel, email address and push device, and marks failed ones. Kept as long as "Keep logs for" in Settings > General.
+
 ### Set up in 5 steps
 
 1. **Settings > Notifications**: add channels (Telegram, Teams, email server, ...).

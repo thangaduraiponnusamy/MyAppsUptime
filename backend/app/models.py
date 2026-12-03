@@ -127,6 +127,7 @@ class AlertEvent(Base):
     status: Mapped[str] = mapped_column(String(12))
     message: Mapped[str] = mapped_column(String(300), default="")
     sent_to: Mapped[list | None] = mapped_column(JSON, nullable=True)  # None = unknown (older history)
+    recipients: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [{channel, to, error}], None = older history
     errors: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 

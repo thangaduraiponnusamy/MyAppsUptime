@@ -202,6 +202,7 @@ class AlertEventOut(BaseModel):
     status: str
     message: str
     sent_to: list[str] | None
+    recipients: list[dict] | None = None  # admins only: [{channel, to, error}]
     errors: str
     created_at: Utc
 

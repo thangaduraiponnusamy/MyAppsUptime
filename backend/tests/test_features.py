@@ -141,7 +141,7 @@ def test_expiry_job_warns_once_per_level(client, su, monkeypatch):
     async def fake_domain(host, client_):
         return NOW + timedelta(days=200)
 
-    async def fake_send(channels, alert, emails=None, smtp=None):
+    async def fake_send(channels, alert, emails=None, smtp=None, log=None):
         sent.append(alert)
         return []
 

@@ -526,7 +526,11 @@ def alerts(
     if hours or start or end:
         since, until = _window(hours or 24, start, end)
         query = query.where(AlertEvent.created_at >= since, AlertEvent.created_at <= until)
-    return db.scalars(query).all()
+    rows = [AlertEventOut.model_validate(a) for a in db.scalars(query).all()]
+    if not user.is_admin:  # email addresses and devices of other people stay with admins
+        for row in rows:
+            row.recipients = None
+    return rows
 
 
 @router.post("/incidents/{incident_id}/ack", response_model=IncidentOut)

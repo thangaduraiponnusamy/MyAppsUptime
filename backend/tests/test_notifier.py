@@ -36,6 +36,20 @@ def test_teams_and_time(alert):
     assert bad.local_time.endswith("(UTC)") and bad.buttons() == []
 
 
+def test_recipients_recorded(monkeypatch, alert):
+    mock_client(monkeypatch, lambda req: httpx.Response(400 if "fail" in str(req.url) else 200))
+    ok, bad = channel("teams", "https://x.webhook.office.com/ok"), channel("slack", "https://hooks.slack.com/fail")
+    bad.name = "Ops Slack"
+    mail = type("C", (), {"type": "email", "name": "Mail", "recipients": ["b@x.com", "a@x.com"]})()
+    sent: list[dict] = []
+    asyncio.run(notifier.send([ok, bad, mail], alert, ["a@x.com"], None, sent))
+    assert {"channel": "teams", "to": "teams", "error": ""} in sent
+    assert {"channel": "slack", "to": "Ops Slack", "error": "HTTP 400"} in sent
+    emails = [s for s in sent if s["channel"] == "email"]
+    assert [s["to"] for s in emails] == ["a@x.com", "b@x.com"] and all(s["error"] for s in emails)
+    assert all("hooks.slack.com" not in s["error"] and "office.com" not in s["to"] for s in sent)
+
+
 def test_email(alert):
     raw = notifier.build_email(alert, "from@x.com", ["to@x.com"]).as_string()
     assert "cid:mau-logo" in raw and "16:38:56" in raw

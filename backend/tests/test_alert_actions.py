@@ -57,7 +57,7 @@ def test_bad_tokens_are_rejected(client, su, monkeypatch):
 def test_alert_has_action_links_and_snooze_suppresses_send(client, su, monkeypatch):
     sent = []
 
-    async def fake_send(channels, alert, emails, smtp):
+    async def fake_send(channels, alert, emails, smtp, log=None):
         sent.append(alert)
         return []
 
@@ -80,7 +80,7 @@ def test_alert_has_action_links_and_snooze_suppresses_send(client, su, monkeypat
 def test_ack_stops_repeat_alerts(client, su, monkeypatch):
     sent = []
 
-    async def fake_send(channels, alert, emails, smtp):
+    async def fake_send(channels, alert, emails, smtp, log=None):
         sent.append(alert)
         return []
 

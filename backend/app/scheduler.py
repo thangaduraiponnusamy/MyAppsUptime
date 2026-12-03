@@ -126,11 +126,12 @@ async def deliver(tenant: str, monitor_id: int | None, channels, alert, emails, 
                 log.info("Alert for %s skipped: snoozed until %s", m.name, m.snoozed_until)
                 return
     sent_to = [c.name for c in channels] + (["Team e-mail"] if emails else [])
-    errors = await notifier.send(channels, alert, emails, smtp)
+    recipients: list[dict] = []
+    errors = await notifier.send(channels, alert, emails, smtp, recipients)
     if monitor_id is not None:
         from . import push
         try:
-            pushed, push_errors = await push.notify_monitor(tenant, monitor_id, alert)
+            pushed, push_errors = await push.notify_monitor(tenant, monitor_id, alert, recipients)
         except Exception:  # push must never stop the other alerts
             log.exception("Push delivery failed")
             pushed, push_errors = 0, ["Push: failed"]
@@ -139,7 +140,7 @@ async def deliver(tenant: str, monitor_id: int | None, channels, alert, emails, 
         errors = list(errors or []) + push_errors
     with tenancy.session_for(tenant) as db:
         db.add(AlertEvent(monitor_id=monitor_id, name=alert.monitor[:160], status=alert.status,
-                          message=(alert.message or "")[:300], sent_to=sent_to,
+                          message=(alert.message or "")[:300], sent_to=sent_to, recipients=recipients,
                           errors="; ".join(errors or [])[:500]))
         db.commit()
 

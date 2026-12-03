@@ -136,6 +136,7 @@ export interface AlertEvent {
   status: string;
   message: string;
   sent_to: string[] | null;
+  recipients?: { channel: string; to: string; error: string }[] | null;
   errors: string;
   created_at: string;
 }

@@ -82,7 +82,7 @@ def test_probe_validation(client, su):
 def test_probe_offline_alert_once(client, su, monkeypatch):
     sent = []
 
-    async def fake_send(channels, alert, emails=None, smtp=None):
+    async def fake_send(channels, alert, emails=None, smtp=None, log=None):
         sent.append(alert)
         return []
 
