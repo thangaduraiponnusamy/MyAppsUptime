@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService, errorText } from '../core/api.service';
+import { AuthService } from '../core/auth.service';
 import { MONITOR_TYPES, MonitorInput, MonitorType, Probe } from '../core/models';
 import { MonitorStore } from '../core/monitor-store.service';
 import { Option } from '../shared/multi-select.component';
@@ -119,6 +120,7 @@ export class MonitorFormComponent {
   private api = inject(ApiService);
   private router = inject(Router);
   store = inject(MonitorStore);
+  private auth = inject(AuthService);
 
   readonly types = MONITOR_TYPES;
   private route = inject(ActivatedRoute);
@@ -162,10 +164,12 @@ export class MonitorFormComponent {
     ...this.parents().map((m) => ({ id: m.id, label: m.name }))]);
   probeOptions = computed<Option<number | null>[]>(() => [{ id: null, label: 'This server' },
     ...this.probes().map((p) => ({ id: p.id, label: p.name + (p.online ? '' : ' (offline)') }))]);
-  projectOptions = computed<Option<number | null>[]>(() => this.store.projects().map((p) => ({ id: p.id!, label: p.name })));
+  projectOptions = computed<Option<number | null>[]>(() => this.store.projects()
+    .filter((p) => this.auth.canEditProject(p.id))
+    .map((p) => ({ id: p.id!, label: p.name })));
 
   constructor() {
-    this.api.probes().subscribe((p) => this.probes.set(p));
+    this.api.probes().subscribe({ next: (p) => this.probes.set(p), error: () => this.probes.set([]) });
     if (this.id) {
       this.api.monitor(this.id).subscribe((m) =>
         this.form.patchValue({

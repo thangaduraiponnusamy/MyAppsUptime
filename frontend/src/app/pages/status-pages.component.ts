@@ -2,6 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ApiService, errorText } from '../core/api.service';
+import { AuthService } from '../core/auth.service';
 import { ConfirmService } from '../core/confirm.service';
 import { StatusPage } from '../core/models';
 import { MonitorStore } from '../core/monitor-store.service';
@@ -18,6 +19,7 @@ import { MultiSelectComponent } from '../shared/multi-select.component';
         <div class="sub">Public, read-only pages you can share with users. No login needed.</div>
       </div>
     </div>
+    @if (auth.canEdit()) {
     <section class="card">
       <h2>{{ editId() ? 'Edit status page' : 'New status page' }}</h2>
       <form [formGroup]="form" (ngSubmit)="save()" class="form-grid">
@@ -46,6 +48,7 @@ import { MultiSelectComponent } from '../shared/multi-select.component';
         </div>
       </form>
     </section>
+    }
 
     <section class="card panel">
       <div class="toolbar">
@@ -62,8 +65,10 @@ import { MultiSelectComponent } from '../shared/multi-select.component';
               <td>{{ p.domain || '--' }}</td>
               <td>{{ p.monitor_ids.length }}</td>
               <td class="row">
-                <button class="btn sm" (click)="edit(p)">Edit</button>
-                <button class="btn sm danger" (click)="remove(p)">Delete</button>
+                @if (canChange(p)) {
+                  <button class="btn sm" (click)="edit(p)">Edit</button>
+                  <button class="btn sm danger" (click)="remove(p)">Delete</button>
+                }
               </td>
             </tr>
           } @empty {
@@ -78,6 +83,7 @@ export class StatusPagesComponent {
   private api = inject(ApiService);
   store = inject(MonitorStore);
   private confirm = inject(ConfirmService);
+  auth = inject(AuthService);
   pages = signal<StatusPage[]>([]);
   query = signal('');
   shown = computed(() => {
@@ -85,7 +91,10 @@ export class StatusPagesComponent {
     return q ? this.pages().filter((p) => `${p.title} ${p.slug} ${p.domain ?? ''}`.toLowerCase().includes(q)) : this.pages();
   });
   selected = signal(new Set<number>());
-  monitorOptions = computed(() => this.store.monitors().map((m) => ({ id: m.id, label: m.name })));
+  // Contributors pick only services of projects they can change
+  monitorOptions = computed(() => this.store.monitors()
+    .filter((m) => this.auth.canEditProject(m.project_id))
+    .map((m) => ({ id: m.id, label: m.name })));
   error = signal('');
   editId = signal<number | null>(null);
   logo = signal<string | null>(null);
@@ -151,6 +160,12 @@ export class StatusPagesComponent {
         },
         error: (e) => this.error.set(errorText(e)),
       });
+  }
+
+  canChange(p: StatusPage): boolean {
+    if (this.auth.isAdmin()) return true;
+    const mine = new Set(this.monitorOptions().map((o) => o.id));
+    return this.auth.canEdit() && p.monitor_ids.length > 0 && p.monitor_ids.every((id) => mine.has(id));
   }
 
   async remove(p: StatusPage): Promise<void> {

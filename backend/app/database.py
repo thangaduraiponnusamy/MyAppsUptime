@@ -137,6 +137,8 @@ MIGRATIONS: list[tuple[int, str, list[str]]] = [
      ["CREATE UNIQUE INDEX IF NOT EXISTS ix_monitors_badge_token ON monitors (badge_token)"]),
     (5, "remove passwords stored by password-change audit rows",
      ["UPDATE audit_events SET changes = '' WHERE kind = 'account' AND changes != ''"]),
+    (6, "members are now readers",
+     ["UPDATE users SET role = 'reader' WHERE role = 'member'"]),
 ]
 
 

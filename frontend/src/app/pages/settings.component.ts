@@ -8,6 +8,7 @@ export const SETTINGS_SECTIONS = [
   { path: 'notifications', label: 'Notifications', icon: 'bell', admin: true },
   { path: 'projects', label: 'Projects', icon: 'folder', admin: true },
   { path: 'users', label: 'Users', icon: 'users', admin: true },
+  { path: 'features', label: 'Features', icon: 'check-circle', admin: true },
   { path: 'tenants', label: 'Tenants', icon: 'globe', admin: true, super: true },
   { path: 'locations', label: 'Private locations', icon: 'network', admin: true },
   { path: 'security', label: 'Security', icon: 'shield', admin: false },

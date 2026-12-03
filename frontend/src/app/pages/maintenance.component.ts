@@ -2,6 +2,7 @@ import { DatePipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ApiService, errorText } from '../core/api.service';
+import { AuthService } from '../core/auth.service';
 import { ConfirmService } from '../core/confirm.service';
 import { Maintenance } from '../core/models';
 import { MonitorStore } from '../core/monitor-store.service';
@@ -18,6 +19,7 @@ import { MultiSelectComponent } from '../shared/multi-select.component';
         <div class="sub">Monitors in a window show as maintenance. No alerts and no incidents are created.</div>
       </div>
     </div>
+    @if (auth.canEdit()) {
     <section class="card">
       <h2>Schedule a window</h2>
       <form [formGroup]="form" (ngSubmit)="save()" class="form-grid">
@@ -26,12 +28,13 @@ import { MultiSelectComponent } from '../shared/multi-select.component';
         <label>End <input type="datetime-local" formControlName="ends_at" /></label>
         <label class="full">Monitors
           <app-multi-select [options]="monitorOptions()" [picked]="selected()" (pickedChange)="selected.set($event)"
-            placeholder="All monitors" />
+            [placeholder]="auth.isAdmin() ? 'All monitors' : 'Pick monitors'" />
         </label>
         @if (error()) { <p class="error full">{{ error() }}</p> }
         <div class="full"><button class="btn primary" [disabled]="form.invalid">Schedule</button></div>
       </form>
     </section>
+    }
 
     <section class="card panel">
       <div class="toolbar">
@@ -47,7 +50,7 @@ import { MultiSelectComponent } from '../shared/multi-select.component';
               <td>{{ w.starts_at | date: 'MMM d, HH:mm' }}</td>
               <td>{{ w.ends_at | date: 'MMM d, HH:mm' }}</td>
               <td class="muted">{{ w.monitor_ids.length ? w.monitor_ids.length + (w.monitor_ids.length === 1 ? ' monitor' : ' monitors') : 'All monitors' }}</td>
-              <td><button class="btn sm danger" (click)="remove(w)">Delete</button></td>
+              <td>@if (canChange(w)) { <button class="btn sm danger" (click)="remove(w)">Delete</button> }</td>
             </tr>
           } @empty {
             <tr><td colspan="5" class="empty">No maintenance windows yet.</td></tr>
@@ -61,6 +64,7 @@ export class MaintenanceComponent {
   private api = inject(ApiService);
   store = inject(MonitorStore);
   private confirm = inject(ConfirmService);
+  auth = inject(AuthService);
   windows = signal<Maintenance[]>([]);
   query = signal('');
   shown = computed(() => {
@@ -68,7 +72,10 @@ export class MaintenanceComponent {
     return q ? this.windows().filter((w) => w.title.toLowerCase().includes(q)) : this.windows();
   });
   selected = signal(new Set<number>());
-  monitorOptions = computed(() => this.store.monitors().map((m) => ({ id: m.id, label: m.name })));
+  // Contributors pick only services of projects they can change
+  monitorOptions = computed(() => this.store.monitors()
+    .filter((m) => this.auth.canEditProject(m.project_id))
+    .map((m) => ({ id: m.id, label: m.name })));
   error = signal('');
 
   form = inject(FormBuilder).nonNullable.group({
@@ -107,6 +114,12 @@ export class MaintenanceComponent {
         },
         error: (e) => this.error.set(errorText(e)),
       });
+  }
+
+  canChange(w: Maintenance): boolean {
+    if (this.auth.isAdmin()) return true;
+    const mine = new Set(this.monitorOptions().map((o) => o.id));
+    return this.auth.canEdit() && w.monitor_ids.length > 0 && w.monitor_ids.every((id) => mine.has(id));
   }
 
   async remove(w: Maintenance): Promise<void> {

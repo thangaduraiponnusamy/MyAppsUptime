@@ -14,7 +14,8 @@ const EMAIL = -1;  // "Email to members" in the alerts dropdown
   imports: [FormsModule, MultiSelectComponent],
   template: `
     <h2 class="s-title">Projects</h2>
-    <p class="muted">Every service belongs to one project. Members see only their projects (plus single services given to them in Users) and get email alerts for them.</p>
+    <p class="muted">Every service belongs to one project. Members see only their projects (plus single services given to them in Users) and get email alerts for them.
+      Contributors can also add and change the project's services.</p>
 
     <section class="s-section">
       <div class="s-head">
@@ -30,6 +31,11 @@ const EMAIL = -1;  // "Email to members" in the alerts dropdown
           <label>Members
             <app-multi-select [options]="userItems()" [picked]="members()" (pickedChange)="members.set($event)"
               placeholder="Pick members" empty="No users yet. Add them in Users." />
+          </label>
+          <label>Contributors in this project
+            <app-multi-select [options]="readerItems()" [picked]="contribs()" (pickedChange)="contribs.set($event)"
+              placeholder="None" empty="Pick reader members first." />
+            <small class="muted">Readers picked here can change this project's services. Users with the Contributor role already can.</small>
           </label>
           <label>Send alerts by
             <app-multi-select [options]="channelItems()" [picked]="chans()" (pickedChange)="chans.set($event)"
@@ -91,6 +97,7 @@ export class ProjectSettingsComponent {
   channels = signal<Channel[]>([]);
   editing = signal<Project | null>(null);
   members = signal(new Set<number>());
+  contribs = signal(new Set<number>());
   chans = signal(new Set<number>());
   error = signal('');
   query = signal('');
@@ -112,6 +119,10 @@ export class ProjectSettingsComponent {
   });
 
   userItems = computed<Option[]>(() => this.users().map((u) => ({ id: u.id!, label: u.name || u.username })));
+  // Only readers who are members can be made contributors of one project
+  readerItems = computed<Option[]>(() => this.users()
+    .filter((u) => u.role === 'reader' && this.members().has(u.id!))
+    .map((u) => ({ id: u.id!, label: u.name || u.username })));
   channelItems = computed<Option[]>(() => [
     { id: EMAIL, label: 'Email to members' },
     ...this.channels().map((c) => ({ id: c.id!, label: c.name })),
@@ -132,7 +143,12 @@ export class ProjectSettingsComponent {
   }
 
   memberNames(p: Project): string {
-    return p.member_ids.map((id) => this.userById().get(id)).filter(Boolean).join(', ');
+    const contrib = new Set(p.contributor_ids ?? []);
+    const roles = new Map(this.users().map((u) => [u.id!, u.role]));
+    return p.member_ids.map((id) => {
+      const name = this.userById().get(id);
+      return name && (contrib.has(id) || roles.get(id) === 'contributor') ? `${name} (contributor)` : name;
+    }).filter(Boolean).join(', ');
   }
 
   channelNames(p: Project): string {
@@ -143,9 +159,10 @@ export class ProjectSettingsComponent {
 
   edit(p: Project | null): void {
     const copy: Project = p
-      ? { ...p, member_ids: [...p.member_ids], channel_ids: p.channel_ids ? [...p.channel_ids] : null }
-      : { name: '', description: null, member_ids: [], email_members: true, channel_ids: null };
+      ? { ...p, member_ids: [...p.member_ids], contributor_ids: [...(p.contributor_ids ?? [])], channel_ids: p.channel_ids ? [...p.channel_ids] : null }
+      : { name: '', description: null, member_ids: [], contributor_ids: [], email_members: true, channel_ids: null };
     this.members.set(new Set(copy.member_ids));
+    this.contribs.set(new Set(copy.contributor_ids));
     // Default = channels set in Notifications for all projects or this one
     this.defaultChans = new Set(this.channels()
       .filter((c) => !c.project_ids.length || (!!p?.id && c.project_ids.includes(p.id))).map((c) => c.id!));
@@ -159,6 +176,7 @@ export class ProjectSettingsComponent {
   save(): void {
     const p = this.editing()!;
     p.member_ids = [...this.members()];
+    p.contributor_ids = [...this.contribs()].filter((id) => this.members().has(id));
     p.email_members = this.chans().has(EMAIL);
     const chans = [...this.chans()].filter((id) => id !== EMAIL);
     const unchanged = p.channel_ids == null && chans.length === this.defaultChans.size && chans.every((id) => this.defaultChans.has(id));

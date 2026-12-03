@@ -36,7 +36,7 @@ Python (FastAPI) backend + Angular frontend, shipped as **one Docker image**.
 | **Incident acknowledge + owner + note** | No | Yes |
 | **Alert routing by tag** (team channels) | No | Yes |
 | **Projects** (group monitors, members get their project's alerts) | No | Yes |
-| **Users and roles** (admin / member) | Single user | Yes |
+| **Users and roles** (super admin / admin / contributor / reader) | Single user | Yes |
 | Microsoft Teams and email alerts | Yes | Yes |
 | **MTTR and P95 response time** | No | Yes |
 | Repeat alert while down | Yes | Yes |
@@ -75,9 +75,10 @@ Data is stored in the `myappsuptime-data` Docker volume.
 | Tenants | Super admin only: add, rename, disable or delete tenants |
 | General | Auto refresh (default 5 seconds), app URL for links in alerts, how long to keep logs (default 1 year), alert after N failed checks (default 3), expiry warning days (default 30, 14, 7), database shrink / clear, server backup and DNS cache (super admin) |
 | Notifications | Teams, email, Telegram, Discord, Google Chat, ntfy, Slack or webhook channels, and the email (SMTP) server |
-| Projects | Projects, their members and how they send alerts |
+| Projects | Projects, their members, contributors and how they send alerts |
 | Users | Add users, set role, projects or single services, how they get alerts, reset a password |
-| Security | Your account, password, how you get alerts (Email, Telegram, ...), active sessions. Members also see their own sign-ins |
+| Features | Admins: share Maintenance, Status pages and Automation with readers, contributors or single users |
+| Security | Your account, password, how you get alerts (Email, Telegram, ...), active sessions. Readers and contributors also see their own sign-ins |
 | Sign-in (Auth0) | Super admin: Auth0 sign-in for all tenants |
 | Audit log | Admins: every sign-in and every change. Search, filter by type and time, CSV export |
 | Backup | Export and import as JSON |
@@ -100,7 +101,7 @@ flowchart LR
 - **Tenant**: one company or team. It has its own users, projects, services and notification channels.
 - **Project**: a group of services, for example "Shop" or "Billing". Every service is in exactly one project. Services without one go to **General**.
 - **Service** (monitor): one thing that is checked, for example a website, API, server or port.
-- **User**: an admin sees everything in the tenant. A member sees only the projects they belong to, plus single services given to them.
+- **User**: an admin sees everything in the tenant. Readers and contributors see only the projects they belong to, plus single services given to them.
 
 ### Who gets an alert
 
@@ -137,9 +138,27 @@ flowchart TD
 
 | Role | Can do |
 |---|---|
-| Super admin | Everything, in every tenant |
+| Super admin | Everything, in every tenant. Only one who manages servers and deletes jobs |
 | Admin | Everything inside their own tenant |
-| Member | Sees only their projects and single services, can acknowledge incidents and run a check |
+| Contributor | Sees their projects. Adds, edits, pauses services in them. Cannot delete |
+| Reader | Sees their projects and single services, acknowledges incidents, runs a check |
+
+- Old "member" users are now readers.
+- To let a reader change one project only: Settings > Projects > Edit > Contributors in this project.
+- Only admins delete services and projects, and manage users, channels and settings.
+
+**Features** (Settings > Features)
+
+Admins turn on extra pages for all readers, all contributors, or single users. Off by default.
+
+| Feature | Reader with it | Contributor with it |
+|---|---|---|
+| Maintenance | Sees windows of their services | Also adds and deletes windows for services they can change |
+| Status pages | Sees pages with their services | Also adds, edits and deletes pages for services they can change |
+| Automation (admin tenant only) | Sees jobs and history of their projects | Also adds, edits and runs jobs of their projects |
+
+- Automation jobs belong to a project. They can only use servers the super admin shared with that project (Automation > Servers > Edit > Projects that can use this server).
+- Users with Automation never see server passwords or keys and cannot back up the app's own data.
 
 Deleting a project moves its services to General.
 
@@ -147,7 +166,7 @@ Deleting a project moves its services to General.
 
 Settings > Audit log (admins): every sign-in (and failed sign-in) and who created, changed, paused or deleted services, projects, channels, users and settings, with time and IP.
 
-- One place for all sign-ins: pick type "Sign-ins & account". Members see only their own sign-ins in Security.
+- One place for all sign-ins: pick type "Sign-ins & account". Readers and contributors see only their own sign-ins in Security.
 - Search, filter by type, pick 24h / 7d / 30d / custom, export CSV.
 - Only names are stored, never passwords or other values. Kept as long as the log retention in General.
 

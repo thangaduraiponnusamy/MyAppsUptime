@@ -15,7 +15,9 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
   imports: [FormsModule, DatePipe, ServiceTreeComponent, MultiSelectComponent],
   template: `
     <h2 class="s-title">Users</h2>
-    <p class="muted">Admins manage everything. Members see only their projects and any extra services given to them, and can acknowledge incidents.</p>
+    <p class="muted">Readers see their projects and single services given to them, and can acknowledge incidents.
+      Contributors can also add and change services in their projects. Admins manage everything.
+      Share more (maintenance, status pages, automation) in Features.</p>
 
     <section class="s-section">
       <div class="s-head">
@@ -30,7 +32,8 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
           <label>Email <input name="em" type="email" [(ngModel)]="u.email" placeholder="Needed for alerts and password reset" /></label>
           <label>Role
             <select name="role" [(ngModel)]="u.role">
-              <option value="member">Member</option>
+              <option value="reader">Reader</option>
+              <option value="contributor">Contributor</option>
               @if (inAdminTenant()) {
                 @if (auth.isSuper()) { <option value="superadmin">Super admin</option> }
                 @if (u.role === 'admin') { <option value="admin">Admin</option> }
@@ -47,13 +50,15 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
           <label>Alerts by
             <app-multi-select [options]="alertOptions()" [picked]="alerts()" (pickedChange)="alerts.set($event)" placeholder="No alerts" />
           </label>
-          @if (u.role === 'member') {
+          @if (!isAdminRole(u.role)) {
             <div class="full">
               <span class="field-label">Access and alerts</span>
               <app-service-tree [projects]="projects()" [monitors]="store.monitors()" [whole]="whole()" [picked]="extra()"
                 (wholeChange)="whole.set($event)" (pickedChange)="extra.set($event)" />
               <small class="muted">Tick a project for all its services (also ones added later), or open a project and tick single services.
-                The user sees them and gets their email alerts when the project has "Email members" on.</small>
+                The user sees them and gets their email alerts when the project has "Email members" on.
+                @if (u.role === 'contributor') { A contributor can change services of the ticked projects (not single services). }
+                @else { To let a reader change one project only, tick them as contributor in Projects. }</small>
             </div>
           } @else {
             <p class="muted small full">Admins see every project and service.</p>
@@ -150,8 +155,12 @@ export class UserSettingsComponent {
     return this.projects().find((p) => p.id === id)?.name ?? '-';
   }
 
+  isAdminRole(role: string): boolean {
+    return role === 'admin' || role === 'superadmin';
+  }
+
   access(u: User): string {
-    if (u.role !== 'member') return 'Everything';
+    if (this.isAdminRole(u.role)) return 'Everything';
     const names = (u.project_ids ?? []).map((id) => this.projectName(id));
     const extra = (u.monitor_ids ?? []).length;
     const text = names.join(', ') + (extra ? `${names.length ? ' + ' : ''}${extra} ${extra === 1 ? 'service' : 'services'}` : '');
@@ -184,7 +193,7 @@ export class UserSettingsComponent {
     this.alerts.set(new Set(u?.alert_channels ?? this.alertOptions().map((o) => o.id)));
     this.editing.set(u
       ? { ...u, password: '' }
-      : { username: '', name: '', email: '', role: 'member', active: true, password: '' });
+      : { username: '', name: '', email: '', role: 'reader', active: true, password: '' });
   }
 
   save(): void {

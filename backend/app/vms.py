@@ -25,14 +25,15 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select
 
-from . import backup, notifier, tenancy
-from .auth import require_super
+from . import access, backup, notifier, tenancy
+from .auth import Principal, require_super, require_user
 from .config import get_setting
-from .models import Machine, NotificationChannel, VmJob, VmJobRun, aware, utcnow
+from .models import Machine, NotificationChannel, Project, VmJob, VmJobRun, aware, utcnow
 
 log = logging.getLogger(__name__)
 machines_api = APIRouter(prefix="/api/machines", dependencies=[Depends(require_super)])
-jobs_api = APIRouter(prefix="/api/vm-jobs", dependencies=[Depends(require_super)])
+# Super admins see every job; users the Automation feature is shared with see jobs of their projects
+jobs_api = APIRouter(prefix="/api/vm-jobs")
 
 HOST = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 SECRET_FIELDS = ("password", "private_key", "key_passphrase")
@@ -127,6 +128,7 @@ class MachineIn(BaseModel):
     private_key: str | None = Field(default=None, max_length=20000)
     key_passphrase: str | None = Field(default=None, max_length=200)
     check_minutes: int = Field(default=5, ge=0, le=1440)
+    project_ids: list[int] = Field(default_factory=list, max_length=200)  # jobs of these projects may use it
 
     @field_validator("host")
     @classmethod
@@ -160,6 +162,7 @@ class MachineIn(BaseModel):
 class JobIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     kind: Literal["command", "backup"] = "command"
+    project_id: int | None = None  # None = super admins only
     enabled: bool = True
     schedule: str = Field(default="", max_length=100)
     timeout_sec: int = Field(default=600, ge=10, le=86400)
@@ -229,7 +232,12 @@ def machine_out(m: Machine) -> dict:
             "auth": m.auth, "check_minutes": m.check_minutes, "status": m.status, "last_checked": aware(m.last_checked),
             "last_message": m.last_message, "host_key": fingerprint(m.host_key),
             "password_set": bool(m.password), "private_key_set": bool(m.private_key),
-            "key_passphrase_set": bool(m.key_passphrase)}
+            "key_passphrase_set": bool(m.key_passphrase), "project_ids": m.project_ids or []}
+
+
+def server_out(m: Machine) -> dict:
+    """What users of shared jobs may see of a server: no address, user or key."""
+    return {"id": m.id, "name": m.name, "local": m.local, "status": m.status, "project_ids": m.project_ids or []}
 
 
 def _next(job: VmJob) -> str | None:
@@ -795,6 +803,9 @@ def _apply_machine(db, m: Machine, body: MachineIn) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, "This server is already in the list")
     if db.scalar(select(Machine.id).where(func.lower(Machine.name) == body.name.strip().lower(), Machine.id != (m.id or 0))):
         raise HTTPException(status.HTTP_409_CONFLICT, "A server with this name already exists")
+    body.project_ids = sorted(set(body.project_ids))
+    if len(db.scalars(select(Project.id).where(Project.id.in_(body.project_ids))).all()) != len(body.project_ids):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown project")
     if (body.host, body.port) != (m.host, m.port) or body.local != m.local:
         m.host_key, m.status = "", "pending"
     for k, v in body.model_dump().items():
@@ -857,11 +868,20 @@ def forget_key(machine_id: int):
         return machine_out(m)
 
 
-def _check_job(db, body: JobIn) -> None:
+def _check_job(db, body: JobIn, user: Principal) -> None:
     ids = body.machine_ids if body.kind == "command" else [i for i in (body.source_id, body.dest_id) if i is not None]
     machines = {i: db.get(Machine, i) for i in ids}
     if None in machines.values():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown server")
+    if body.project_id is not None and db.get(Project, body.project_id) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown project")
+    if not user.is_super:
+        if body.project_id not in (access.edit_projects(db, user) or set()):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Pick a project where you are a contributor")
+        if any(body.project_id not in (m.project_ids or []) for m in machines.values()):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Pick only servers shared with this project")
+        if body.kind == "backup" and body.source == "app":
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super admin can back up the app")
     if body.kind == "command" and any(m.local for m in machines.values()) and not local_commands():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             "Commands on this server are off. Set LOCAL_COMMANDS=true on the server to allow them.")
@@ -869,16 +889,51 @@ def _check_job(db, body: JobIn) -> None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "On this server the folder must be a full path")
 
 
+def _jobs_user(user: Principal = Depends(require_user)) -> Principal:
+    if not user.is_super:
+        with _db() as db:
+            access.need(db, user, "automation")
+    return user
+
+
+def _job_for(db, user: Principal, job_id: int, change: bool = False) -> VmJob:
+    """Readers see jobs of their projects; contributors may also change and run them."""
+    job = _get(db, VmJob, job_id)
+    if user.is_super:
+        return job
+    allowed = access.edit_projects(db, user) if change else access.member_projects(db, user)
+    if job.project_id is None or job.project_id not in (allowed or set()):
+        if change:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You can only change jobs of projects where you are a contributor")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+    return job
+
+
 @jobs_api.get("")
-def list_jobs():
+def list_jobs(user: Principal = Depends(_jobs_user)):
     with _db() as db:
-        return [job_out(db, j) for j in db.scalars(select(VmJob).order_by(VmJob.name)).all()]
+        jobs = db.scalars(select(VmJob).order_by(VmJob.name)).all()
+        if not user.is_super:
+            mine = access.member_projects(db, user) or set()
+            jobs = [j for j in jobs if j.project_id in mine]
+        return [job_out(db, j) for j in jobs]
+
+
+@jobs_api.get("/servers")
+def list_servers(user: Principal = Depends(_jobs_user)):
+    """Servers that jobs of the user's projects may use (names only)."""
+    with _db() as db:
+        servers = db.scalars(select(Machine).order_by(Machine.name)).all()
+        if not user.is_super:
+            mine = access.member_projects(db, user) or set()
+            servers = [m for m in servers if mine & set(m.project_ids or [])]
+        return [server_out(m) for m in servers]
 
 
 @jobs_api.post("", status_code=status.HTTP_201_CREATED)
-def create_job(body: JobIn):
+def create_job(body: JobIn, user: Principal = Depends(_jobs_user)):
     with _db() as db:
-        _check_job(db, body)
+        _check_job(db, body, user)
         job = VmJob(**body.model_dump())
         db.add(job)
         db.commit()
@@ -886,17 +941,17 @@ def create_job(body: JobIn):
 
 
 @jobs_api.put("/{job_id}")
-def update_job(job_id: int, body: JobIn):
+def update_job(job_id: int, body: JobIn, user: Principal = Depends(_jobs_user)):
     with _db() as db:
-        job = _get(db, VmJob, job_id)
-        _check_job(db, body)
+        job = _job_for(db, user, job_id, change=True)
+        _check_job(db, body, user)
         for k, v in body.model_dump().items():
             setattr(job, k, v)
         db.commit()
         return job_out(db, job)
 
 
-@jobs_api.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+@jobs_api.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_super)])
 def delete_job(job_id: int):
     if job_id in _running:
         raise HTTPException(status.HTTP_409_CONFLICT, "Wait until the job has finished")
@@ -908,7 +963,9 @@ def delete_job(job_id: int):
 
 
 @jobs_api.post("/{job_id}/run")
-def run_job(job_id: int):
+def run_job(job_id: int, user: Principal = Depends(_jobs_user)):
+    with _db() as db:
+        _job_for(db, user, job_id, change=True)
     try:
         return run_out(start_job(job_id))
     except VmError as exc:
@@ -916,16 +973,17 @@ def run_job(job_id: int):
 
 
 @jobs_api.get("/{job_id}/runs")
-def job_runs(job_id: int):
+def job_runs(job_id: int, user: Principal = Depends(_jobs_user)):
     with _db() as db:
-        _get(db, VmJob, job_id)
+        _job_for(db, user, job_id)
         rows = db.scalars(select(VmJobRun).where(VmJobRun.job_id == job_id).order_by(VmJobRun.id.desc())).all()
         return [run_out(r) for r in rows]
 
 
 @jobs_api.get("/{job_id}/runs/{run_id}")
-def job_run(job_id: int, run_id: int):
+def job_run(job_id: int, run_id: int, user: Principal = Depends(_jobs_user)):
     with _db() as db:
+        _job_for(db, user, job_id)
         r = _get(db, VmJobRun, run_id)
         if r.job_id != job_id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")

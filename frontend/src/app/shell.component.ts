@@ -4,7 +4,7 @@ import { IsActiveMatchOptions, NavigationEnd, Router, RouterLink, RouterLinkActi
 import { filter } from 'rxjs';
 import { ApiService } from './core/api.service';
 import { AuthService } from './core/auth.service';
-import { ROLE_LABEL, Tenant } from './core/models';
+import { FeatureKey, ROLE_LABEL, Tenant } from './core/models';
 import { SelectComponent } from './shared/select.component';
 import { MonitorStore } from './core/monitor-store.service';
 import { ThemeService } from './core/theme.service';
@@ -21,7 +21,7 @@ import { LogoComponent } from './shared/logo.component';
         <button class="icon-btn" (click)="navOpen.set(true)" aria-label="Open menu"><app-icon name="menu" /></button>
         <a routerLink="/" (click)="store.goHome()"><app-logo [size]="28" [tagline]="false" /></a>
         <span class="spacer"></span>
-        @if (auth.isAdmin()) {
+        @if (auth.canEdit()) {
           <a routerLink="/monitors/new" class="icon-btn primary" aria-label="New monitor"><app-icon name="plus" /></a>
         }
       </header>
@@ -51,8 +51,8 @@ import { LogoComponent } from './shared/logo.component';
         <div class="nav-caption">Monitoring</div>
         @for (item of nav; track item.path) {
           @if (item.caption) { <div class="nav-caption">{{ item.caption }}</div> }
-          @if ((!item.admin || auth.isAdmin()) && (!item.super || auth.isSuper())) {
-          <a class="nav-link" [routerLink]="item.path" routerLinkActive="active" [title]="item.label"
+          @if (!item.feature || auth.has(item.feature)) {
+          <a class="nav-link" [routerLink]="linkOf(item.path)" routerLinkActive="active" [title]="item.label"
              [routerLinkActiveOptions]="item.path === '/' ? homeMatch : subMatch">
             <app-icon [name]="item.icon" /> <span class="label">{{ item.label }}</span>
             @if (item.path === '/incidents' && (store.summary()?.unacknowledged ?? 0) > 0) {
@@ -62,7 +62,7 @@ import { LogoComponent } from './shared/logo.component';
           }
         }
         <div class="bottom">
-          @if (auth.isAdmin()) {
+          @if (auth.canEdit()) {
             <a routerLink="/monitors/new" class="btn primary" title="New monitor"><app-icon name="plus" /> <span class="label">New monitor</span></a>
           }
           <div class="user-box">
@@ -115,15 +115,21 @@ export class ShellComponent {
   readonly homeMatch: IsActiveMatchOptions = { paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored' };
   readonly subMatch: IsActiveMatchOptions = { paths: 'subset', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored' };
 
-  readonly nav: { path: string; label: string; icon: string; admin?: boolean; super?: boolean; caption?: string }[] = [
+  // Admins have every feature; others get the ones an admin shared in Settings > Features
+  readonly nav: { path: string; label: string; icon: string; feature?: FeatureKey; caption?: string }[] = [
     { path: '/', label: 'Dashboard', icon: 'grid' },
     { path: '/activity', label: 'Alerts', icon: 'history' },
     { path: '/incidents', label: 'Incidents', icon: 'alert' },
-    { path: '/maintenance', label: 'Maintenance', icon: 'wrench', admin: true },
-    { path: '/status-pages', label: 'Status pages', icon: 'globe', admin: true },
-    { path: '/automation', label: 'Automation', icon: 'server', admin: true, super: true, caption: 'Manage' },
+    { path: '/maintenance', label: 'Maintenance', icon: 'wrench', feature: 'maintenance' },
+    { path: '/status-pages', label: 'Status pages', icon: 'globe', feature: 'status_pages' },
+    { path: '/automation', label: 'Automation', icon: 'server', feature: 'automation', caption: 'Manage' },
     { path: '/settings', label: 'Settings', icon: 'cog' },
   ];
+
+  // Only super admins manage servers; others with Automation open the jobs
+  linkOf(path: string): string {
+    return path === '/automation' && !this.auth.isSuper() ? '/automation/jobs' : path;
+  }
 
   initials = computed(() => {
     const u = this.auth.user();

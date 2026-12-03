@@ -151,8 +151,19 @@ export interface Channel {
   active: boolean;
 }
 
-export type Role = 'superadmin' | 'admin' | 'member';
-export const ROLE_LABEL: Record<string, string> = { superadmin: 'Super admin', admin: 'Admin', member: 'Member' };
+export type Role = 'superadmin' | 'admin' | 'contributor' | 'reader';
+export const ROLE_LABEL: Record<string, string> = {
+  superadmin: 'Super admin', admin: 'Admin', contributor: 'Contributor', reader: 'Reader',
+};
+
+/** Features an admin can share with readers, contributors or single users. */
+export type FeatureKey = 'maintenance' | 'status_pages' | 'automation';
+export const FEATURES: { key: FeatureKey; label: string; hint: string }[] = [
+  { key: 'maintenance', label: 'Maintenance', hint: 'Plan maintenance for their services' },
+  { key: 'status_pages', label: 'Status pages', hint: 'Public pages for their services' },
+  { key: 'automation', label: 'Automation', hint: 'Jobs of their projects, on servers shared with them (admin tenant only)' },
+];
+export type FeatureSettings = Record<FeatureKey, { roles: ('reader' | 'contributor')[]; users: number[] }>;
 
 export interface Me {
   id: number;
@@ -168,6 +179,8 @@ export interface Me {
   active_tenant_name: string;
   alert_channels: number[] | null;
   alert_options: { id: number; name: string }[];
+  features: FeatureKey[];
+  edit_project_ids: number[] | null;
 }
 
 // "Email" in a user's alert channels; other values are channel ids
@@ -284,6 +297,7 @@ export interface Project {
   name: string;
   description: string | null;
   member_ids: number[];
+  contributor_ids?: number[];
   email_members: boolean;
   channel_ids?: number[] | null;
   monitor_count?: number;
@@ -330,6 +344,7 @@ export interface Machine {
   password_set?: boolean;
   private_key_set?: boolean;
   key_passphrase_set?: boolean;
+  project_ids?: number[];
 }
 
 export interface VmJobRun {
@@ -347,6 +362,7 @@ export interface VmJob {
   id?: number;
   name: string;
   kind: 'command' | 'backup';
+  project_id?: number | null;
   enabled: boolean;
   schedule: string;
   timeout_sec: number;

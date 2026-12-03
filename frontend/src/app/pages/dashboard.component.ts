@@ -109,7 +109,7 @@ const PAGE = 25;
             <app-status-map [monitors]="scoped()" [filter]="status()" [title]="projectTitle()"
               [projects]="project() === null ? mapProjects() : []" (pickProject)="store.setProject($event)" />
           } @else {
-            <div class="empty-state">No monitors yet. @if (auth.isAdmin()) { <a routerLink="/monitors/new" class="kpi-link">Create one</a> }</div>
+            <div class="empty-state">No monitors yet. @if (auth.canEdit()) { <a routerLink="/monitors/new" class="kpi-link">Create one</a> }</div>
           }
         </div>
       </div>
@@ -260,7 +260,7 @@ const PAGE = 25;
             @if (scoped().length) {
               <div class="empty-state">No monitors match your filters.</div>
             } @else {
-              <div class="empty-state">No monitors yet. @if (auth.isAdmin()) { <a routerLink="/monitors/new" class="kpi-link">Create one</a> }</div>
+              <div class="empty-state">No monitors yet. @if (auth.canEdit()) { <a routerLink="/monitors/new" class="kpi-link">Create one</a> }</div>
             }
           }
         }

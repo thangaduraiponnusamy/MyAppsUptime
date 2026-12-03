@@ -11,7 +11,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from . import audit as audit_log
-from . import backup, dnscache, login_guard, notifier, tenancy
+from . import access, backup, dnscache, login_guard, notifier, tenancy
 from .api import DEFAULT_PROJECT, default_project
 from .auth import (ACCOUNT_LOCK_AFTER, ACCOUNT_LOCK_MIN, LOGIN_IP_PER_MIN, LOGIN_USER_PER_MIN, RESET_MIN, Principal,
                    bearer, check_lock, client_ip, create_reset_token, create_session, current_user,
@@ -19,9 +19,9 @@ from .auth import (ACCOUNT_LOCK_AFTER, ACCOUNT_LOCK_MIN, LOGIN_IP_PER_MIN, LOGIN
                    require_admin, require_super, require_user, token_tenant, use_reset_token, verify_password,
                    visible_monitor_ids)
 from .config import APP_VERSION, get_setting, put_setting
-from .models import (AlertEvent, AuditEvent, AuthToken, Heartbeat, Incident, IncidentAck, LoginEvent, Monitor,
-                     NotificationChannel, Project, User, aware, utcnow)
-from .schemas import (ALERT_EMAIL, AlertChannelsIn, AlertOption, AuditEventOut, DatabaseInfo, ForgotIn, GeneralSettings, LoginEventOut, LoginIn, LoginOut, MeOut, PasswordIn,
+from .models import (AlertEvent, AuditEvent, AuthToken, Heartbeat, Incident, IncidentAck, LoginEvent, Machine, Monitor,
+                     NotificationChannel, Project, User, VmJob, aware, utcnow)
+from .schemas import (ALERT_EMAIL, AlertChannelsIn, AlertOption, AuditEventOut, DatabaseInfo, FeatureSettings, ForgotIn, GeneralSettings, LoginEventOut, LoginIn, LoginOut, MeOut, PasswordIn,
                       ProjectIn, ProjectOut, ResetIn, ServerOut, ServerSettings, SessionOut, SmtpOut, SmtpSettings,
                       SmtpTestIn, UserCreate, UserOut, UserUpdate)
 
@@ -62,7 +62,12 @@ def _me(db: Session, user: Principal) -> MeOut:
                  must_change_password=user.must_change_password, alert_channels=picked, alert_options=options,
                  refresh_sec=get_setting(db, "general")["refresh_sec"],
                  tenant=user.tenant, tenant_name=tenancy.name(user.tenant),
-                 active_tenant=user.active, active_tenant_name=tenancy.name(user.active))
+                 active_tenant=user.active, active_tenant_name=tenancy.name(user.active),
+                 features=access.features(db, user), edit_project_ids=_sorted(access.edit_projects(db, user)))
+
+
+def _sorted(ids: set[int] | None) -> list[int] | None:
+    return None if ids is None else sorted(ids)
 
 
 # ---------- sign in ----------
@@ -334,7 +339,7 @@ def _check_role(db: Session, me: Principal, role: str, user: User | None) -> Non
     if tenancy.tenant_of(db) == tenancy.DEFAULT:
         if role == "admin":
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                "The admin tenant has super admins and members only")
+                                "The admin tenant has super admins, contributors and readers only")
         if role == "superadmin" and not me.is_super:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super admin can add super admins")
         return
@@ -366,6 +371,7 @@ def _set_access(db: Session, user: User, project_ids: list[int] | None, monitor_
             members = set(p.member_ids or [])
             if (user.id in members) != (p.id in wanted):
                 p.member_ids = sorted(members ^ {user.id})
+                p.contributor_ids = [i for i in (p.contributor_ids or []) if i in p.member_ids]
     if monitor_ids is not None:
         ids = sorted(set(monitor_ids))
         if len(db.scalars(select(Monitor.id).where(Monitor.id.in_(ids))).all()) != len(ids):
@@ -476,6 +482,11 @@ def delete_user(user_id: int, db: Session = Depends(get_db), me: Principal = Dep
     for project in db.scalars(select(Project)).all():
         if user.id in (project.member_ids or []):
             project.member_ids = [i for i in project.member_ids if i != user.id]
+            project.contributor_ids = [i for i in (project.contributor_ids or []) if i != user.id]
+    shared = get_setting(db, "features")
+    if any(user.id in (rule.get("users") or []) for rule in shared.values()):
+        put_setting(db, "features", {k: {**rule, "users": [i for i in rule.get("users") or [] if i != user.id]}
+                                     for k, rule in shared.items()})
     db.delete(user)
     db.commit()
 
@@ -524,8 +535,10 @@ def list_projects(db: Session = Depends(get_db), user: Principal = Depends(requi
 def create_project(body: ProjectIn, db: Session = Depends(get_db)):
     if db.scalar(select(Project).where(Project.name == body.name)):
         raise HTTPException(status.HTTP_409_CONFLICT, "Project name already exists")
-    project = Project(**body.model_dump(exclude={"member_ids", "channel_ids"}), member_ids=_check_members(db, body.member_ids),
+    project = Project(**body.model_dump(exclude={"member_ids", "contributor_ids", "channel_ids"}),
+                      member_ids=_check_members(db, body.member_ids),
                       channel_ids=_check_channels(db, body.channel_ids))
+    project.contributor_ids = sorted(set(body.contributor_ids) & set(project.member_ids))
     db.add(project)
     db.commit()
     return _project_out(db, project)
@@ -539,6 +552,7 @@ def update_project(project_id: int, body: ProjectIn, db: Session = Depends(get_d
         raise HTTPException(status.HTTP_409_CONFLICT, "Project name already exists")
     project.name, project.description, project.email_members = body.name, body.description, body.email_members
     project.member_ids = _check_members(db, body.member_ids)
+    project.contributor_ids = sorted(set(body.contributor_ids) & set(project.member_ids))
     project.channel_ids = _check_channels(db, body.channel_ids)
     db.commit()
     return _project_out(db, project)
@@ -559,6 +573,10 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
             channel.project_ids = [i for i in channel.project_ids if i != project.id]
             if not channel.project_ids:
                 channel.active = False  # an empty list would mean "all projects"
+    for machine in db.scalars(select(Machine)).all():
+        if project.id in (machine.project_ids or []):
+            machine.project_ids = [i for i in machine.project_ids if i != project.id]
+    db.execute(update(VmJob).where(VmJob.project_id == project.id).values(project_id=None))
     db.delete(project)
     db.commit()
 
@@ -573,6 +591,23 @@ def general_settings(db: Session = Depends(get_db), _: Principal = Depends(requi
 @admin.put("/settings/general", response_model=GeneralSettings, dependencies=[Depends(require_admin)])
 def save_general(body: GeneralSettings, db: Session = Depends(get_db)):
     return put_setting(db, "general", body.model_dump())
+
+
+@admin.get("/settings/features", response_model=FeatureSettings, dependencies=[Depends(require_admin)])
+def feature_settings(db: Session = Depends(get_db)):
+    return get_setting(db, "features")
+
+
+@admin.put("/settings/features", response_model=FeatureSettings, dependencies=[Depends(require_admin)])
+def save_features(body: FeatureSettings, db: Session = Depends(get_db)):
+    users = set(db.scalars(select(User.id)).all())
+    value = body.model_dump()
+    for rule in value.values():
+        rule["roles"] = [r for r in access.GROUPS if r in rule["roles"]]
+        rule["users"] = sorted(set(rule["users"]) & users)
+    if tenancy.tenant_of(db) != tenancy.DEFAULT:
+        value["automation"] = {"roles": [], "users": []}  # jobs live in the admin tenant
+    return put_setting(db, "features", value)
 
 
 @admin.get("/settings/defaults", dependencies=[Depends(require_admin)])

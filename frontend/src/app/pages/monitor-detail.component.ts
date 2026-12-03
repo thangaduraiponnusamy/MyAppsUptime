@@ -40,9 +40,11 @@ const PAGE = 10;
         <span class="spacer"></span>
         <button class="btn" (click)="checkNow(m)" [disabled]="checking() || !m.active || m.type === 'push'">
           <app-icon name="bolt" /> {{ checking() ? 'Checking...' : 'Check now' }}</button>
-        @if (auth.isAdmin()) {
+        @if (auth.canEditProject(m.project_id)) {
           <button class="btn" (click)="togglePause(m)">{{ m.active ? 'Pause' : 'Resume' }}</button>
           <a class="btn" [routerLink]="['/monitors', m.id, 'edit']">Edit</a>
+        }
+        @if (auth.isAdmin()) {
           <button class="btn danger" (click)="remove(m)">Delete</button>
         }
       </div>

@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Observable, catchError, map, of, tap } from 'rxjs';
-import { Me } from './models';
+import { FeatureKey, Me } from './models';
 
 const KEY = 'session';
 const TENANT_KEY = 'tenant';
@@ -26,6 +26,10 @@ export class AuthService {
   readonly user = signal<Me | null>(null);
   readonly isAdmin = computed(() => ['admin', 'superadmin'].includes(this.user()?.role ?? ''));
   readonly isSuper = computed(() => this.user()?.role === 'superadmin' && this.user()?.tenant === 'admin');
+  /** Projects where the user may add and change services; null = all. */
+  readonly editProjects = computed(() => this.user()?.edit_project_ids ?? (this.isAdmin() ? null : []));
+  /** Can add services (admin, or contributor in at least one project). */
+  readonly canEdit = computed(() => this.editProjects() === null || this.editProjects()!.length > 0);
   /** True while a super admin works inside another tenant. */
   readonly visiting = computed(() => !!this.user() && this.user()!.active_tenant !== this.user()!.tenant);
   readonly refreshMs = computed(() => Math.max(5, this.user()?.refresh_sec ?? 5) * 1000);
@@ -93,6 +97,15 @@ export class AuthService {
 
   reload(): void {
     this.http.get<Me>('/api/auth/me').subscribe((me) => this.user.set(me));
+  }
+
+  has(feature: FeatureKey): boolean {
+    return !!this.user()?.features?.includes(feature);
+  }
+
+  canEditProject(id: number | null | undefined): boolean {
+    const ids = this.editProjects();
+    return ids === null || (id != null && ids.includes(id));
   }
 
   changePassword(current: string, next: string): Observable<Me> {

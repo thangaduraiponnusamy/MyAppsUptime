@@ -366,6 +366,7 @@ class ProjectIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=500)
     member_ids: list[int] = Field(default_factory=list)
+    contributor_ids: list[int] = Field(default_factory=list)  # members who may change things in this project
     email_members: bool = True
     channel_ids: list[int] | None = None
 
@@ -381,7 +382,7 @@ class ProjectExport(ProjectIn):
     id: int
 
 
-Role = Literal["superadmin", "admin", "member"]
+Role = Literal["superadmin", "admin", "contributor", "reader"]
 ALERT_EMAIL = -1  # "Email" in a user's alert channels; other values are channel ids
 
 
@@ -389,8 +390,13 @@ class UserBase(BaseModel):
     username: str = Field(pattern=r"^[A-Za-z0-9._@-]{2,60}$")
     name: str = Field(default="", max_length=120)
     email: str | None = Field(default=None, pattern=EMAIL_PATTERN, max_length=200)
-    role: Role = "member"
+    role: Role = "reader"
     active: bool = True
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def old_role(cls, value):
+        return "reader" if value == "member" else value  # old name of reader
 
     @field_validator("email", mode="before")
     @classmethod
@@ -544,6 +550,8 @@ class MeOut(BaseModel):
     active_tenant_name: str = ""
     alert_channels: list[int] | None = None  # None = all
     alert_options: list[AlertOption] = []
+    features: list[str] = []  # maintenance, status_pages, automation
+    edit_project_ids: list[int] | None = None  # projects where the user may change things; None = all
 
 
 class LoginOut(MeOut):
@@ -581,6 +589,18 @@ class TenantOut(BaseModel):
     down: int
     db_file: str
     db_size_kb: int
+
+
+class FeatureRule(BaseModel):
+    roles: list[Literal["reader", "contributor"]] = []
+    users: list[int] = []
+
+
+class FeatureSettings(BaseModel):
+    """Features shared with non-admins: by role, by single user, or both."""
+    maintenance: FeatureRule = FeatureRule()
+    status_pages: FeatureRule = FeatureRule()
+    automation: FeatureRule = FeatureRule()
 
 
 class GeneralSettings(BaseModel):

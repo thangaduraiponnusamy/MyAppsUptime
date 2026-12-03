@@ -58,6 +58,11 @@ def client_ip(request: Request) -> str:
 
 # Members may only change these (everything else that is not GET needs an admin)
 MEMBER_WRITES = re.compile(r"^/api/(incidents/\d+/ack|monitors/\d+/(check|snooze)|push/(subscribe|test))$")
+# Contributor writes; each of these handlers checks the project and the shared feature itself
+SHARED_WRITES = re.compile(r"^(POST /api/monitors|PUT /api/monitors/\d+|POST /api/monitors/\d+/(pause|resume)"
+                           r"|POST /api/maintenance|DELETE /api/maintenance/\d+"
+                           r"|POST /api/status-pages|(PUT|DELETE) /api/status-pages/\d+"
+                           r"|POST /api/vm-jobs|PUT /api/vm-jobs/\d+|POST /api/vm-jobs/\d+/run)$")
 
 
 @dataclass
@@ -243,7 +248,9 @@ def current_user(request: Request) -> Principal:
 def require_user(request: Request, user: Principal = Depends(current_user)) -> Principal:
     if user.must_change_password:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Password change required")
-    if request.method != "GET" and not user.is_admin and not MEMBER_WRITES.match(request.url.path):
+    path = request.url.path
+    if (request.method != "GET" and not user.is_admin and not MEMBER_WRITES.match(path)
+            and not SHARED_WRITES.match(f"{request.method} {path}")):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can change this")
     request.state.user = user
     return user

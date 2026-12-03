@@ -10,6 +10,9 @@ DEFAULTS = {
     "smtp": {"host": "", "port": 587, "security": "starttls", "username": "", "password": "", "from_addr": ""},
     # per tenant single sign-on
     "auth0": {"enabled": False, "domain": "", "client_id": "", "client_secret": "", "connection": "", "label": ""},
+    # features shared with roles (reader, contributor) or single user ids; admins always have them
+    "features": {"maintenance": {"roles": [], "users": []}, "status_pages": {"roles": [], "users": []},
+                 "automation": {"roles": [], "users": []}},
     # whole server; stored in the admin tenant only
     "server": {"backup_enabled": True, "backup_keep_days": 7, "dns_cache": True,
                "allow_private_targets": False, "allowed_cidrs": []},

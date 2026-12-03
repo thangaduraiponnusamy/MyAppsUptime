@@ -186,6 +186,7 @@ class Project(Base):
     name: Mapped[str] = mapped_column(String(120), unique=True)
     description: Mapped[str | None] = mapped_column(String(500))
     member_ids: Mapped[list] = mapped_column(JSON, default=list)  # user ids: see the project and get its alerts
+    contributor_ids: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")  # members who may also change things here
     email_members: Mapped[bool] = mapped_column(default=True)
     channel_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)  # None = channels decide
 
@@ -197,7 +198,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(60), unique=True)
     name: Mapped[str] = mapped_column(String(120), default="")
     email: Mapped[str | None] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(10), default="member")  # superadmin | admin | member
+    role: Mapped[str] = mapped_column(String(20), default="reader")  # superadmin | admin | contributor | reader
     monitor_ids: Mapped[list] = mapped_column(JSON, default=list)  # extra services outside the user's projects
     alert_channels: Mapped[list | None] = mapped_column(JSON)  # channel ids, -1 = email; None = all
     password_hash: Mapped[str] = mapped_column(String(200))
@@ -301,6 +302,7 @@ class Machine(Base):
     status: Mapped[str] = mapped_column(String(12), default="pending")  # up | down | pending
     last_checked: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_message: Mapped[str] = mapped_column(String(300), default="")
+    project_ids: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")  # jobs of these projects may use it
 
 
 class VmJob(Base):
@@ -310,6 +312,7 @@ class VmJob(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(10), default="command")  # command | backup
+    project_id: Mapped[int | None]  # admin-tenant project whose contributors may run and change it
     enabled: Mapped[bool] = mapped_column(default=True)
     schedule: Mapped[str] = mapped_column(String(100), default="")  # cron; empty = manual only
     timeout_sec: Mapped[int] = mapped_column(default=600)

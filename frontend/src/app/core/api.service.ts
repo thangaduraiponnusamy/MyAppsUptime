@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import {
   AdminDefaults, AlertEvent, Auth0Settings, AuditEvent, AuditFilter, BlockedIp, Channel, DashboardData, DatabaseInfo, ExportData, FailedLogin, GeneralSettings, Heartbeat, Incident, LockedAccount, LoginEvent, Maintenance, Monitor, MonitorInput,
   Probe, Project, PublicStatus, ServerSettings, SessionInfo, SmtpSettings, Stats, StatusPage, Summary, Tenant, TenantCreate, User,
-  Machine, VmJob, VmJobRun,
+  Machine, VmJob, VmJobRun, FeatureSettings,
 } from './models';
 
 type Range = { hours?: number; start?: string; end?: string; project_id?: number[] };
@@ -115,6 +115,8 @@ export class ApiService {
 
   general() { return this.http.get<GeneralSettings>(`${this.base}/settings/general`); }
   saveGeneral(body: GeneralSettings) { return this.http.put<GeneralSettings>(`${this.base}/settings/general`, body); }
+  features() { return this.http.get<FeatureSettings>(`${this.base}/settings/features`); }
+  saveFeatures(body: FeatureSettings) { return this.http.put<FeatureSettings>(`${this.base}/settings/features`, body); }
   adminDefaults() { return this.http.get<AdminDefaults>(`${this.base}/settings/defaults`); }
   smtp() { return this.http.get<SmtpSettings>(`${this.base}/settings/smtp`); }
   saveSmtp(body: SmtpSettings) { return this.http.put<SmtpSettings>(`${this.base}/settings/smtp`, body); }
@@ -135,6 +137,8 @@ export class ApiService {
   testMachine(id: number) { return this.http.post<Machine>(`${this.base}/machines/${id}/test`, {}); }
   forgetMachineKey(id: number) { return this.http.post<Machine>(`${this.base}/machines/${id}/forget-key`, {}); }
   vmJobs() { return this.http.get<VmJob[]>(`${this.base}/vm-jobs`); }
+  /** Servers the user's job projects may use (names only). */
+  jobServers() { return this.http.get<Machine[]>(`${this.base}/vm-jobs/servers`); }
   createVmJob(body: VmJob) { return this.http.post<VmJob>(`${this.base}/vm-jobs`, body); }
   updateVmJob(id: number, body: VmJob) { return this.http.put<VmJob>(`${this.base}/vm-jobs/${id}`, body); }
   deleteVmJob(id: number) { return this.http.delete<void>(`${this.base}/vm-jobs/${id}`); }

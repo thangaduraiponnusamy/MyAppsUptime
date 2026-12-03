@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import audit, notifier, probes, tenancy
+from . import access, audit, notifier, probes, tenancy
 from .auth import Principal, get_db, require_admin, require_user, visible_monitor_ids
 from .checks import Blocked, CheckResult, guard_host, target_host
 from .models import (AlertEvent, Heartbeat, Incident, IncidentAck, MaintenanceWindow, Monitor, NotificationChannel,
@@ -149,6 +149,19 @@ def _get_monitor(db: Session, user: Principal, monitor_id: int) -> Monitor:
     return _get(db, Monitor, monitor_id)
 
 
+def _editable_monitor(db: Session, user: Principal, monitor_id: int) -> Monitor:
+    """Admins change any monitor; contributors only monitors of their projects."""
+    m = _get_monitor(db, user, monitor_id)
+    access.need_project(db, user, m.project_id)
+    return m
+
+
+def _check_parent_seen(db: Session, user: Principal, parent_id: int | None) -> None:
+    ids = visible_monitor_ids(db, user)
+    if parent_id is not None and ids is not None and parent_id not in ids:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid parent monitor")
+
+
 def _set_badge(db: Session, request: Request, user: Principal, m: Monitor, enabled: bool | None) -> None:
     """Turn badges on (new unguessable token) or off (token cleared, old URLs stop working)."""
     if enabled is None or enabled == bool(m.badge_token):
@@ -251,7 +264,9 @@ def _check_target(body: MonitorCreate) -> None:
 def create_monitor(body: MonitorCreate, request: Request, db: Session = Depends(get_db),
                    user: Principal = Depends(require_user)):
     _check_parent(db, body.parent_id, None)
+    _check_parent_seen(db, user, body.parent_id)
     project_id = _project_for(db, body.project_id)
+    access.need_project(db, user, project_id)
     probes.check_probe(db, body.probe_id)
     _check_target(body)
     m = Monitor(**body.model_dump(exclude={"project_id", "badge_enabled"}), project_id=project_id)
@@ -273,9 +288,11 @@ def get_monitor(monitor_id: int, db: Session = Depends(get_db), user: Principal 
 @router.put("/monitors/{monitor_id}", response_model=MonitorOut)
 def update_monitor(monitor_id: int, body: MonitorCreate, request: Request, db: Session = Depends(get_db),
                    user: Principal = Depends(require_user)):
-    m = _get(db, Monitor, monitor_id)
+    m = _editable_monitor(db, user, monitor_id)
     _check_parent(db, body.parent_id, m.id)
+    _check_parent_seen(db, user, body.parent_id)
     body.project_id = _project_for(db, body.project_id)
+    access.need_project(db, user, body.project_id)
     probes.check_probe(db, body.probe_id)
     _check_target(body)
     for key, value in body.model_dump(exclude={"badge_enabled"}).items():
@@ -295,16 +312,16 @@ def delete_monitor(monitor_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/monitors/{monitor_id}/pause", response_model=MonitorOut)
-def pause_monitor(monitor_id: int, db: Session = Depends(get_db)):
-    m = _get(db, Monitor, monitor_id)
+def pause_monitor(monitor_id: int, db: Session = Depends(get_db), user: Principal = Depends(require_user)):
+    m = _editable_monitor(db, user, monitor_id)
     m.active, m.status = False, "paused"
     db.commit()
     return _monitor_out(db, m, None)
 
 
 @router.post("/monitors/{monitor_id}/resume", response_model=MonitorOut)
-def resume_monitor(monitor_id: int, db: Session = Depends(get_db)):
-    m = _get(db, Monitor, monitor_id)
+def resume_monitor(monitor_id: int, db: Session = Depends(get_db), user: Principal = Depends(require_user)):
+    m = _editable_monitor(db, user, monitor_id)
     m.active, m.status, m.last_checked = True, "pending", None
     db.commit()
     return _monitor_out(db, m, None)
@@ -586,12 +603,22 @@ async def test_channel(channel_id: int, db: Session = Depends(get_db)):
 # ---------- maintenance ----------
 
 @router.get("/maintenance", response_model=list[MaintenanceOut])
-def list_maintenance(db: Session = Depends(get_db)):
-    return db.scalars(select(MaintenanceWindow).order_by(MaintenanceWindow.starts_at.desc())).all()
+def list_maintenance(db: Session = Depends(get_db), user: Principal = Depends(require_user)):
+    rows = db.scalars(select(MaintenanceWindow).order_by(MaintenanceWindow.starts_at.desc())).all()
+    return [w for w in rows if access.sees_any(db, user, w.monitor_ids, empty_is_all=True)]
+
+
+def _shared_change(db: Session, user: Principal, key: str, monitor_ids: list[int]) -> None:
+    """Non-admins need the shared feature and may only touch services of their contributor projects."""
+    if user.is_admin:
+        return
+    access.need(db, user, key)
+    access.need_monitors(db, user, monitor_ids)
 
 
 @router.post("/maintenance", response_model=MaintenanceOut, status_code=status.HTTP_201_CREATED)
-def create_maintenance(body: MaintenanceIn, db: Session = Depends(get_db)):
+def create_maintenance(body: MaintenanceIn, db: Session = Depends(get_db), user: Principal = Depends(require_user)):
+    _shared_change(db, user, "maintenance", body.monitor_ids)
     window = MaintenanceWindow(**body.model_dump())
     db.add(window)
     db.commit()
@@ -599,20 +626,23 @@ def create_maintenance(body: MaintenanceIn, db: Session = Depends(get_db)):
 
 
 @router.delete("/maintenance/{window_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_maintenance(window_id: int, db: Session = Depends(get_db)):
-    db.delete(_get(db, MaintenanceWindow, window_id))
+def delete_maintenance(window_id: int, db: Session = Depends(get_db), user: Principal = Depends(require_user)):
+    window = _get(db, MaintenanceWindow, window_id)
+    _shared_change(db, user, "maintenance", window.monitor_ids)
+    db.delete(window)
     db.commit()
 
 
 # ---------- status pages ----------
 
 @router.get("/status-pages", response_model=list[StatusPageOut])
-def list_status_pages(db: Session = Depends(get_db)):
-    return db.scalars(select(StatusPage)).all()
+def list_status_pages(db: Session = Depends(get_db), user: Principal = Depends(require_user)):
+    return [p for p in db.scalars(select(StatusPage)).all() if access.sees_any(db, user, p.monitor_ids)]
 
 
 @router.post("/status-pages", response_model=StatusPageOut, status_code=status.HTTP_201_CREATED)
-def create_status_page(body: StatusPageIn, db: Session = Depends(get_db)):
+def create_status_page(body: StatusPageIn, db: Session = Depends(get_db), user: Principal = Depends(require_user)):
+    _shared_change(db, user, "status_pages", body.monitor_ids)
     _check_page_unique(db, body, None)
     page = StatusPage(**body.model_dump())
     db.add(page)
@@ -621,8 +651,11 @@ def create_status_page(body: StatusPageIn, db: Session = Depends(get_db)):
 
 
 @router.put("/status-pages/{page_id}", response_model=StatusPageOut)
-def update_status_page(page_id: int, body: StatusPageIn, db: Session = Depends(get_db)):
+def update_status_page(page_id: int, body: StatusPageIn, db: Session = Depends(get_db),
+                       user: Principal = Depends(require_user)):
     page = _get(db, StatusPage, page_id)
+    _shared_change(db, user, "status_pages", page.monitor_ids)
+    _shared_change(db, user, "status_pages", body.monitor_ids)
     _check_page_unique(db, body, page_id)
     for key, value in body.model_dump().items():
         setattr(page, key, value)
@@ -660,8 +693,10 @@ def page_for_host(host: str) -> str | None:
 
 
 @router.delete("/status-pages/{page_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_status_page(page_id: int, db: Session = Depends(get_db)):
-    db.delete(_get(db, StatusPage, page_id))
+def delete_status_page(page_id: int, db: Session = Depends(get_db), user: Principal = Depends(require_user)):
+    page = _get(db, StatusPage, page_id)
+    _shared_change(db, user, "status_pages", page.monitor_ids)
+    db.delete(page)
     db.commit()
 
 
