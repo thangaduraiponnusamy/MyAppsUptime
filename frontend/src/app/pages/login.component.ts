@@ -18,12 +18,12 @@ import { IconComponent } from '../shared/icon.component';
           <a class="btn block sso" href="/api/auth/sso/login"><app-icon name="shield" [size]="16" /> {{ s.label }}</a>
           <div class="auth-or"><span>or</span></div>
         }
-        <form class="auth-form" (ngSubmit)="login()">
+        <form class="auth-form" (ngSubmit)="login(pw)">
           <label>User name <input name="u" [(ngModel)]="username" autocomplete="username" required autofocus /></label>
           <label>
             <span class="label-row">Password <a class="link" (click)="switchMode('forgot')" tabindex="0">Forgot password?</a></span>
             <span class="pw-field">
-              <input name="p" [type]="show() ? 'text' : 'password'" [(ngModel)]="password" autocomplete="current-password" required />
+              <input #pw name="p" [type]="show() ? 'text' : 'password'" [(ngModel)]="password" autocomplete="current-password" required />
               <button type="button" class="pw-toggle" (click)="show.set(!show())">{{ show() ? 'Hide' : 'Show' }}</button>
             </span>
           </label>
@@ -106,7 +106,7 @@ export class LoginComponent {
     this.sent.set(false);
   }
 
-  login(): void {
+  login(pw?: HTMLInputElement): void {
     if (!this.username.trim() || !this.password) {
       this.error.set('Enter your user name and password.');
       return;
@@ -122,6 +122,8 @@ export class LoginComponent {
       },
       error: (e) => {
         this.busy.set(false);
+        this.password = '';
+        pw?.focus();
         const msg = errorText(e);
         this.error.set(e.status === 401 ? `${msg}. After 3 wrong passwords the account is locked for 15 minutes.`
           : e.status === 429 ? `${msg} Wait a minute before trying again.` : msg);
