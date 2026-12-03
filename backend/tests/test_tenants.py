@@ -25,6 +25,13 @@ def test_tenant_lifecycle(client, su, data_dir):
     assert client.get("/api/monitors", headers=auth(token)).status_code == 401
 
 
+def test_default_tenant_name_is_fixed(client, su):
+    rows = client.get("/api/tenants", headers=su).json()
+    assert rows[0]["slug"] == "admin" and rows[0]["name"] == "admin2"
+    r = client.put("/api/tenants/admin", json={"name": "Other", "active": True}, headers=su)
+    assert r.status_code == 409
+
+
 def test_tenant_allows_multiple_admins(client, su):
     body = {"slug": "multi", "name": "Multi", "admin_username": "multi-admin", "admin_password": "Multi12345"}
     assert client.post("/api/tenants", json=body, headers=su).status_code == 201

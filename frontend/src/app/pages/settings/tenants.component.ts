@@ -42,9 +42,7 @@ import { Tenant, TenantCreate } from '../../core/models';
       @if (editing(); as e) {
         <form class="s-fields s-box" (ngSubmit)="saveEdit()">
           <label>Tenant name <input name="en" [(ngModel)]="e.name" required /></label>
-          @if (!e.is_default) {
-            <label class="check"><input type="checkbox" name="ea" [(ngModel)]="e.active" /> Active (users can sign in, checks run)</label>
-          }
+          <label class="check"><input type="checkbox" name="ea" [(ngModel)]="e.active" /> Active (users can sign in, checks run)</label>
           @if (error()) { <p class="error full">{{ error() }}</p> }
           <div class="row full">
             <button class="btn primary" [disabled]="!e.name">Save</button>
@@ -69,8 +67,10 @@ import { Tenant, TenantCreate } from '../../core/models';
               <td class="hide-sm"><code>{{ t.db_file }}</code><div class="muted small">{{ t.db_size_kb }} KB</div></td>
               <td class="row nowrap">
                 @if (t.active && t.slug !== auth.user()?.active_tenant) { <button class="btn sm primary" (click)="open(t)">Open</button> }
-                <button class="btn sm" (click)="edit(t)">Edit</button>
-                @if (!t.is_default) { <button class="btn sm danger" (click)="remove(t)">Delete</button> }
+                @if (!t.is_default) {
+                  <button class="btn sm" (click)="edit(t)">Edit</button>
+                  <button class="btn sm danger" (click)="remove(t)">Delete</button>
+                }
               </td>
             </tr>
           }

@@ -339,12 +339,12 @@ def _check_role(db: Session, me: Principal, role: str, user: User | None) -> Non
     if tenancy.tenant_of(db) == tenancy.DEFAULT:
         if role == "admin":
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                "The admin tenant has super admins, contributors and readers only")
+                                f"The {tenancy.DEFAULT_NAME} tenant has super admins, contributors and readers only")
         if role == "superadmin" and not me.is_super:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super admin can add super admins")
         return
     if role == "superadmin":
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Super admins belong to the admin tenant only")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Super admins belong to the {tenancy.DEFAULT_NAME} tenant only")
 
 
 @admin.get("/users", response_model=list[UserOut], dependencies=[Depends(require_admin)])

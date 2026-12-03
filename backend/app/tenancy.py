@@ -16,6 +16,7 @@ from .models import Tenant
 log = logging.getLogger(__name__)
 
 DEFAULT = "admin"
+DEFAULT_NAME = "admin2"  # fixed: the super admin's tenant cannot be renamed
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,29}$")
 
 
@@ -71,8 +72,12 @@ def tenant_of(db: Session) -> str:
 
 def load() -> None:
     with session_for(DEFAULT) as db:
-        if db.scalar(select(Tenant).where(Tenant.slug == DEFAULT)) is None:
-            db.add(Tenant(slug=DEFAULT, name="Admin"))
+        default = db.scalar(select(Tenant).where(Tenant.slug == DEFAULT))
+        if default is None:
+            db.add(Tenant(slug=DEFAULT, name=DEFAULT_NAME))
+            db.commit()
+        elif default.name != DEFAULT_NAME:
+            default.name = DEFAULT_NAME
             db.commit()
         rows = db.scalars(select(Tenant)).all()
         db.expunge_all()

@@ -82,8 +82,8 @@ def create_tenant(body: TenantCreate):
 def update_tenant(slug: str, body: TenantUpdate):
     with tenancy.session_for(tenancy.DEFAULT) as db:
         t = _get(db, slug)
-        if t.slug == tenancy.DEFAULT and not body.active:
-            raise HTTPException(status.HTTP_409_CONFLICT, "The admin tenant cannot be disabled")
+        if t.slug == tenancy.DEFAULT:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"The {tenancy.DEFAULT_NAME} tenant cannot be changed")
         t.name, t.active = body.name.strip(), body.active
         db.commit()
     tenancy.load()
@@ -93,7 +93,7 @@ def update_tenant(slug: str, body: TenantUpdate):
 @router.delete("/{slug}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_tenant(slug: str):
     if slug == tenancy.DEFAULT:
-        raise HTTPException(status.HTTP_409_CONFLICT, "The admin tenant cannot be deleted")
+        raise HTTPException(status.HTTP_409_CONFLICT, f"The {tenancy.DEFAULT_NAME} tenant cannot be deleted")
     with tenancy.session_for(tenancy.DEFAULT) as db:
         db.delete(_get(db, slug))
         db.commit()

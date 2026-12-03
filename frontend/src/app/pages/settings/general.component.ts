@@ -31,7 +31,7 @@ const modernZone = (z: string) => RENAMED[z] ?? z;
           <small class="muted">5 to 3600. Default 5.</small>
         </label>
         <label>App address
-          <input [(ngModel)]="form.app_url" [placeholder]="defaults()?.app_url ? 'Admin default: ' + defaults()!.app_url : 'https://uptime.example.com'" [disabled]="!auth.isAdmin()" />
+          <input [(ngModel)]="form.app_url" [placeholder]="defaults()?.app_url ? 'admin2 default: ' + defaults()!.app_url : 'https://uptime.example.com'" [disabled]="!auth.isAdmin()" />
           <small class="muted">Used for links and buttons in alerts and password reset emails.
             @if (defaults()?.app_url) { Leave empty to use the admin's. }
             @if (auth.isAdmin() && form.app_url !== origin) {
@@ -41,7 +41,7 @@ const modernZone = (z: string) => RENAMED[z] ?? z;
         </label>
         <label>Time zone for alerts
           <input list="tz-list" [(ngModel)]="form.timezone" [disabled]="!auth.isAdmin()"
-                 [placeholder]="defaults()?.timezone ? 'Admin default: ' + defaults()!.timezone : 'Server default (type to search, e.g. Kolkata)'" />
+                 [placeholder]="defaults()?.timezone ? 'admin2 default: ' + defaults()!.timezone : 'Server default (type to search, e.g. Kolkata)'" />
           <datalist id="tz-list">
             @for (z of zones; track z) { <option [value]="z"></option> }
           </datalist>

@@ -72,7 +72,7 @@ Data is stored in the `myappsuptime-data` Docker volume.
 
 | Settings page | What you set |
 |---|---|
-| Tenants | Super admin only: add, rename, disable or delete tenants |
+| Tenants | Super admin only: add, rename, disable or delete tenants (not admin2) |
 | General | Auto refresh (default 5 seconds), app URL for links in alerts, how long to keep logs (default 1 year), alert after N failed checks (default 3), expiry warning days (default 30, 14, 7), database shrink / clear, server backup and DNS cache (super admin) |
 | Notifications | Teams, email, Telegram, Discord, Google Chat, ntfy, Slack or webhook channels, and the email (SMTP) server |
 | Projects | Projects, their members, contributors and how they send alerts |
@@ -130,7 +130,7 @@ flowchart TD
 
 **Tenants**
 
-- The default tenant is `admin`. Its first user is the super admin.
+- The default tenant is `admin2` (fixed name, cannot be renamed, disabled or deleted). Its first user is the super admin.
 - The super admin manages all tenants and can open any tenant from the sidebar.
 - Each tenant has its own database file: `tenants/<tenant>.db`, next to the main database (change with `TENANT_DATA_DIR`).
 - Each tenant can have one or more admins. User names are unique across all tenants.
@@ -157,7 +157,7 @@ Admins turn on extra pages for all readers, all contributors, or single users. O
 |---|---|---|
 | Maintenance | Sees windows of their services | Also adds and deletes windows for services they can change |
 | Status pages | Sees pages with their services | Also adds, edits and deletes pages for services they can change |
-| Automation (admin tenant only) | Sees jobs and history of their projects | Also adds, edits and runs jobs of their projects |
+| Automation (admin2 tenant only) | Sees jobs and history of their projects | Also adds, edits and runs jobs of their projects |
 
 - Automation jobs belong to a project. They can only use servers the super admin shared with that project (Automation > Servers > Edit > Projects that can use this server).
 - Users with Automation never see server passwords or keys and cannot back up the app's own data.
@@ -186,7 +186,7 @@ All lists look the same: title with count, search box, filters (type, status, ti
 
 **Tenant defaults**
 
-A tenant that leaves App address, Time zone or the email server empty uses the admin tenant's values. The settings pages show this as "Admin default: ...".
+A tenant that leaves App address, Time zone or the email server empty uses the admin2 tenant's values. The settings pages show this as "admin2 default: ...".
 
 **Forgot password**
 
@@ -206,7 +206,7 @@ In Docker: `docker exec -it myappsuptime python -m app.reset_password admin 'New
 One Auth0 application for all tenants, set by the super admin. User name and password sign-in keeps working.
 
 1. In Auth0, create a Regular Web Application.
-2. In MyAppsUptime (admin tenant), open Settings > Sign-in (Auth0). Copy the Allowed Callback URLs, Allowed Logout URLs and Allowed Web Origins shown there into the Auth0 application.
+2. In MyAppsUptime (admin2 tenant), open Settings > Sign-in (Auth0). Copy the Allowed Callback URLs, Allowed Logout URLs and Allowed Web Origins shown there into the Auth0 application.
 3. Enter the Auth0 domain, client ID and client secret, tick "Turn on sign-in with Auth0" and save. Optional: a connection (to skip the Auth0 chooser) and the button text.
 4. The Auth0 button shows on the normal sign-in page (`/login`).
 

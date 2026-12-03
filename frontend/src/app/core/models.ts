@@ -162,7 +162,7 @@ export type FeatureKey = 'maintenance' | 'status_pages' | 'automation';
 export const FEATURES: { key: FeatureKey; label: string; hint: string }[] = [
   { key: 'maintenance', label: 'Maintenance', hint: 'Plan maintenance for their services' },
   { key: 'status_pages', label: 'Status pages', hint: 'Public pages for their services' },
-  { key: 'automation', label: 'Automation', hint: 'Jobs of their projects, on servers shared with them (admin tenant only)' },
+  { key: 'automation', label: 'Automation', hint: 'Jobs of their projects, on servers shared with them (admin2 tenant only)' },
 ];
 export type FeatureSettings = Record<FeatureKey, { roles: ('reader' | 'contributor')[]; users: number[] }>;
 
