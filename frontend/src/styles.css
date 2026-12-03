@@ -1319,6 +1319,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary-sof
 .auth-pitch li svg { color: #00cccc; }
 .auth-card h2 { font-weight: 700; }
 &[data-theme="dark"] body:has(.auth-page) { background: #000028; }
+&[data-theme="dark"] .auth-card { background: transparent; border: 0; box-shadow: none; }
+&[data-theme="dark"] .auth-card :is(input, .btn.sso, .auth-theme) { background: #0f0f3a; border-color: #2a2a55; }
 
 /* sidebar bottom: theme colour, original shapes */
 .avatar { background: var(--primary); color: var(--on-primary); box-shadow: none; font-weight: 700; }

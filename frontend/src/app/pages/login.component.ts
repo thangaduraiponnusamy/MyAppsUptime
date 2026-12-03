@@ -28,7 +28,7 @@ import { IconComponent } from '../shared/icon.component';
             </span>
           </label>
           @if (error()) { <p class="auth-error">{{ error() }}</p> }
-          <button class="btn primary block" [disabled]="busy() || !username || !password">
+          <button class="btn primary block" [disabled]="busy()">
             {{ busy() ? 'Signing in...' : 'Sign in' }}
           </button>
         </form>
@@ -107,6 +107,10 @@ export class LoginComponent {
   }
 
   login(): void {
+    if (!this.username.trim() || !this.password) {
+      this.error.set('Enter your user name and password.');
+      return;
+    }
     this.busy.set(true);
     this.error.set('');
     this.auth.login(this.username.trim(), this.password).subscribe({
