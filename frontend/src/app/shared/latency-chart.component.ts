@@ -9,7 +9,7 @@ const H = 200;
   selector: 'app-latency-chart',
   standalone: true,
   template: `
-    <div class="chart-wrap" (mousemove)="move($event)" (mouseleave)="hover.set(-1)">
+    <div class="chart-wrap" (pointerdown)="move($event)" (pointermove)="move($event)" (pointerleave)="$event.pointerType === 'mouse' && hover.set(-1)">
       <svg [attr.viewBox]="'0 0 ' + W + ' ' + H" preserveAspectRatio="none" class="chart">
         @for (y of grid; track y) {
           <line x1="0" [attr.x2]="W" [attr.y1]="y" [attr.y2]="y" class="grid" />
@@ -95,7 +95,7 @@ export class LatencyChartComponent {
     return { x: p.x, y: p.y, ms, status: b.status, time: formatDate(b.created_at, 'yyyy-MM-dd HH:mm:ss', 'en-US') };
   });
 
-  move(e: MouseEvent): void {
+  move(e: PointerEvent): void {
     const n = this.beats().length;
     const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
     if (!n || !box.width) return;
