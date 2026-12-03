@@ -192,12 +192,10 @@ import { DayRange, RangePickerComponent, rangeQuery } from '../../shared/range-p
           Otherwise run this on the server:</p>
         <div class="code-box mono">python -m app.reset_password admin2 NEW_PASSWORD</div>
       } @else if (auth.isAdmin()) {
-        <p class="muted">Use "Forgot password?" on the sign-in page to get a reset link by email
-          (needs the email server in Notifications and the app address in General).
-          An admin can also set a new password in Users.
+        <p class="muted">An admin sets a new password in Users.
           If every admin of this tenant is locked out, ask the super admin to set a new password for the tenant's sign-in user.</p>
       } @else {
-        <p class="muted">Use "Forgot password?" on the sign-in page to get a reset link by email, or ask an admin to set a new password for you.</p>
+        <p class="muted">Ask an admin to set a new password for you.</p>
       }
     </section>
 

@@ -239,38 +239,28 @@ async def forgot_password(body: ForgotIn, request: Request):
     check_lock(key)
     record_fail(key)  # counts every request, so this cannot be used to spam mailboxes
     name = body.username.strip().lower()
-    for slug in tenancy.slugs():
-        with tenancy.session_for(slug) as db:
-            user = db.scalar(select(User).where(
-                (func.lower(User.username) == name) | (func.lower(User.email) == name), User.active.is_(True)))
-            if user is None:
-                continue
-            # A tenant without its own mail server uses the one of the admin tenant
-            config = next((c for c in (slug, tenancy.DEFAULT) if _mail_ready(c)), None)
-            if user.email and config:
-                with tenancy.session_for(config) as cfg:
-                    smtp, app_url = get_setting(cfg, "smtp"), notifier.server_url(get_setting(cfg, "general"))
-                token = create_reset_token(db, user)
-                error = await notifier.send_text(
-                    smtp, [user.email], "Reset your MyAppsUptime password",
-                    f"Hello {user.name or user.username},\n\nUse this link to set a new password. "
-                    f"It works once and expires in {RESET_MIN} minutes:\n\n{app_url}/reset-password?token={token}\n\n"
-                    "If you did not ask for this, you can ignore this email.")
-                if error:
-                    log.warning("Reset email for %s failed: %s", user.username, error)
-            break
+    # Only the super admin (master) can reset by email; tenant users ask their admin or the super admin
+    with tenancy.session_for(tenancy.DEFAULT) as db:
+        user = db.scalar(select(User).where(
+            (func.lower(User.username) == name) | (func.lower(User.email) == name),
+            User.role == "superadmin", User.active.is_(True)))
+        if user is not None and user.email and _email_reset_ready(db):
+            smtp, app_url = get_setting(db, "smtp"), notifier.server_url(get_setting(db, "general"))
+            token = create_reset_token(db, user)
+            error = await notifier.send_text(
+                smtp, [user.email], "Reset your MyAppsUptime password",
+                f"Hello {user.name or user.username},\n\nUse this link to set a new password. "
+                f"It works once and expires in {RESET_MIN} minutes:\n\n{app_url}/reset-password?token={token}\n\n"
+                "If you did not ask for this, you can ignore this email.")
+            if error:
+                log.warning("Reset email for %s failed: %s", user.username, error)
     return {"ok": True}
-
-
-def _mail_ready(slug: str) -> bool:
-    with tenancy.session_for(slug) as db:
-        return _email_reset_ready(db)
 
 
 @auth.post("/reset")
 def reset_password(body: ResetIn):
     slug = token_tenant(body.token)
-    if not tenancy.is_active(slug):
+    if slug != tenancy.DEFAULT:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This link is invalid or has expired")
     with tenancy.session_for(slug) as db:
         user = use_reset_token(db, body.token)

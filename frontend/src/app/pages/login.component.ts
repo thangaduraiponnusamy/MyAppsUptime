@@ -37,20 +37,20 @@ import { IconComponent } from '../shared/icon.component';
         </button>
       </app-auth-layout>
     } @else {
-      <app-auth-layout heading="Reset password" sub="Enter your user name or email address.">
+      <app-auth-layout heading="Reset password" sub="Only for the super admin. Other users: ask your admin to set a new password.">
         @if (sent()) {
           <div class="auth-ok">
             @if (emailReset()) {
-              If the account exists and has an email address, a reset link is on its way. The link works once and expires in 30 minutes.
+              If this is the super admin and it has an email address, a reset link is on its way. The link works once and expires in 30 minutes.
             } @else {
-              Email is not set up on this server, so a link cannot be sent. Ask an administrator to set a new password for you.
+              Email is not set up on this server, so a link cannot be sent. Run the reset command on the server.
             }
           </div>
         } @else {
           <form class="auth-form" (ngSubmit)="forgot()">
-            <label>User name or email <input name="f" [(ngModel)]="username" required autofocus /></label>
+            <label>Super admin user name or email <input name="f" [(ngModel)]="username" required autofocus /></label>
             @if (!emailReset()) {
-              <p class="muted small">Email is not set up on this server. An administrator can reset your password in Settings &gt; Users.</p>
+              <p class="muted small">Email is not set up on this server. Run the reset command on the server.</p>
             }
             @if (error()) { <p class="auth-error">{{ error() }}</p> }
             <button class="btn primary block" [disabled]="busy() || !username">Send reset link</button>

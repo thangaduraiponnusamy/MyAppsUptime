@@ -32,7 +32,7 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
                                   required [disabled]="!!u.builtin" />
             @if (!u.builtin) { <small class="muted">Small letters and digits only. Must be unique in all tenants.</small> }</label>
           <label>Full name <input name="nm" [(ngModel)]="u.name" /></label>
-          <label>Email <input name="em" type="email" [(ngModel)]="u.email" placeholder="Needed for alerts and password reset" />
+          <label>Email <input name="em" type="email" [(ngModel)]="u.email" placeholder="Needed for alerts" />
             <small class="muted">Each email can belong to one user only.</small></label>
           <label>Role
             <select name="role" [(ngModel)]="u.role" [disabled]="!!u.builtin">

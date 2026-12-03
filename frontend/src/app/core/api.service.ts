@@ -1,5 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
+import { Subject, tap } from 'rxjs';
 import {
   AdminDefaults, AlertEvent, AuditEvent, AuditFilter, BlockedIp, Channel, DashboardData, DatabaseInfo, ExportData, FailedLogin, GeneralSettings, Heartbeat, Incident, LockedAccount, LoginEvent, Maintenance, Monitor, MonitorInput,
   Notice, Probe, Project, PublicStatus, SessionInfo, SmtpSettings, Stats, StatusPage, Summary, Tenant, TenantCreate, User, UserName,
@@ -116,11 +117,12 @@ export class ApiService {
     return this.http.put<{ open_tenants: boolean }>(`${this.base}/tenants/settings`, body);
   }
 
+  readonly noticesChanged = new Subject<void>();
   currentNotices() { return this.http.get<Notice[]>(`${this.base}/platform/notices/current`); }
   notices() { return this.http.get<Notice[]>(`${this.base}/platform/notices`); }
-  createNotice(body: Notice) { return this.http.post<Notice>(`${this.base}/platform/notices`, body); }
-  updateNotice(id: number, body: Notice) { return this.http.put<Notice>(`${this.base}/platform/notices/${id}`, body); }
-  deleteNotice(id: number) { return this.http.delete<void>(`${this.base}/platform/notices/${id}`); }
+  createNotice(body: Notice) { return this.http.post<Notice>(`${this.base}/platform/notices`, body).pipe(tap(() => this.noticesChanged.next())); }
+  updateNotice(id: number, body: Notice) { return this.http.put<Notice>(`${this.base}/platform/notices/${id}`, body).pipe(tap(() => this.noticesChanged.next())); }
+  deleteNotice(id: number) { return this.http.delete<void>(`${this.base}/platform/notices/${id}`).pipe(tap(() => this.noticesChanged.next())); }
 
   general() { return this.http.get<GeneralSettings>(`${this.base}/settings/general`); }
   saveGeneral(body: GeneralSettings) { return this.http.put<GeneralSettings>(`${this.base}/settings/general`, body); }

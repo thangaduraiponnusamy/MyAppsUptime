@@ -1,7 +1,7 @@
 import { Component, DestroyRef, ElementRef, HostListener, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { IsActiveMatchOptions, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { EMPTY, catchError, filter, switchMap, timer } from 'rxjs';
+import { EMPTY, catchError, filter, merge, switchMap, timer } from 'rxjs';
 import { ApiService } from './core/api.service';
 import { AuthService } from './core/auth.service';
 import { FeatureKey, Notice, ROLE_LABEL } from './core/models';
@@ -241,7 +241,7 @@ export class ShellComponent {
       });
     // Platform notices from the super admin, refreshed like the dashboard
     toObservable(this.auth.refreshMs).pipe(
-      switchMap((ms) => timer(0, ms)),
+      switchMap((ms) => merge(timer(0, ms), this.api.noticesChanged)),
       switchMap(() => this.api.currentNotices().pipe(catchError(() => EMPTY))),
       takeUntilDestroyed(),
     ).subscribe((n) => this.notices.set(n));

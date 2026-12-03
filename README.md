@@ -219,7 +219,8 @@ A tenant that leaves App address, Time zone or the email server empty uses the m
 
 **Forgot password**
 
-- With email set up (SMTP + app URL), use "Forgot password?" on the sign-in page. The link works once, for 30 minutes.
+- "Forgot password?" on the sign-in page is only for the super admin `admin2` (needs email set up: SMTP + app URL in master). The link works once, for 30 minutes.
+- Other tenants and users: no reset by email.
 - An admin can set a new password in Settings > Users.
 - If no admin of a tenant can sign in, the super admin uses **Set password** on Settings > Tenants.
 - If the super admin cannot sign in, run on the server:

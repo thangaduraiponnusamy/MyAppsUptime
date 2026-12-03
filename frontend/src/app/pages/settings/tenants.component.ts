@@ -27,14 +27,14 @@ const RESERVED = ['master', 'admin', 'admin2', 'administrator'];
 
       @if (creating(); as t) {
         <form class="s-fields s-box" (ngSubmit)="create()">
-          <label>Tenant name <input name="nm" [(ngModel)]="t.name" (ngModelChange)="autoSlug($event)" required placeholder="Acme Corp" />
+          <label>Tenant name <input name="nm" [(ngModel)]="t.name" (ngModelChange)="autoSlug($event)" required placeholder="MyOps Ltd" />
             <small class="muted">Must be unique.</small></label>
           <label>Tenant ID <input name="sl" [ngModel]="t.slug" (input)="slugInput(t, $event)"
-                                  required placeholder="acme" autocomplete="off" autocapitalize="none" />
+                                  required placeholder="myops" autocomplete="off" autocapitalize="none" />
             <small class="muted">Small letters and digits only. Also the sign-in user name. Cannot be changed.</small>
           </label>
           <label>Email <input name="ae" type="email" [(ngModel)]="t.admin_email" placeholder="Optional" />
-            <small class="muted">For password reset mails. Must not be used by another user.</small></label>
+            <small class="muted">For sign-in alert mails. Must not be used by another user.</small></label>
           <label>Password <input name="ap" type="password" [(ngModel)]="t.admin_password" autocomplete="new-password" />
             <small class="muted">At least 8 characters. Must be changed at first sign-in.</small>
           </label>

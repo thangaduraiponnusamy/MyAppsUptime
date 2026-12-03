@@ -275,7 +275,7 @@ def new_place_email(slug: str, user: User, ip: str, device: str) -> None:
         lines += [f"If this was NOT you, open this link to {what} (valid {LINK_DAYS} days):",
                   f"{app_url}/api/account/not-me/{make_token(slug, user)}", ""]
     lines.append("If this was NOT you, change your password now." if exempt or not app_url
-                 else "Then reset your password with \"Forgot password?\" on the sign-in page.")
+                 else "Then ask your admin to set a new password for you.")
     deliver(smtp, [user.email], "New sign-in to your MyAppsUptime account", "\n".join(lines))
 
 
@@ -327,6 +327,6 @@ def not_me(token: str, request: Request):
                          "" if exempt else "The admin of the tenant can unlock it in Settings > Security.", "",
                          f"User name: {name} (team {tenancy.name(slug)})"])
     text = ("All sessions are signed out. Change your password now." if exempt else
-            "All sessions are signed out and the account is locked. Reset your password with \"Forgot password?\" "
-            "on the sign-in page, or ask an administrator to unlock it.")
+            "All sessions are signed out and the account is locked. Ask your admin to unlock it "
+            "and set a new password for you.")
     return _page("Account secured", text)
