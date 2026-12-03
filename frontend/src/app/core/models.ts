@@ -224,6 +224,7 @@ export interface User {
   project_ids?: number[];
   monitor_ids?: number[];
   alert_channels?: number[] | null;
+  builtin?: boolean;
 }
 
 export interface AuditEvent {

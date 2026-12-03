@@ -428,6 +428,7 @@ class UserOut(UserBase):
     project_ids: list[int] = []
     monitor_ids: list[int] = []
     alert_channels: list[int] | None = None  # None = all
+    builtin: bool = False  # first super admin: only email and password can change
 
 
 class AlertChannelsIn(BaseModel):

@@ -32,6 +32,17 @@ def test_default_tenant_name_is_fixed(client, su):
     assert r.status_code == 409
 
 
+def test_builtin_super_admin_only_email_and_password(client, su):
+    me = next(u for u in client.get("/api/users", headers=su).json() if u["builtin"])
+    assert me["username"] == "admin" and me["name"] == "Super Admin"
+    keep = {k: me[k] for k in ("username", "name", "email", "role", "active")}
+    assert client.put(f"/api/users/{me['id']}", json={**keep, "name": "Boss"}, headers=su).status_code == 409
+    assert client.put(f"/api/users/{me['id']}", json={**keep, "role": "reader"}, headers=su).status_code == 409
+    r = client.put(f"/api/users/{me['id']}", json={**keep, "email": "boss@example.com"}, headers=su)
+    assert r.status_code == 200 and r.json()["email"] == "boss@example.com"
+    client.put(f"/api/users/{me['id']}", json=keep, headers=su)
+
+
 def test_tenant_allows_multiple_admins(client, su):
     body = {"slug": "multi", "name": "Multi", "admin_username": "multi-admin", "admin_password": "Multi12345"}
     assert client.post("/api/tenants", json=body, headers=su).status_code == 201

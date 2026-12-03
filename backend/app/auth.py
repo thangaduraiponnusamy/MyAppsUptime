@@ -283,7 +283,7 @@ def visible_monitor_ids(db: Session, user: Principal) -> set[int] | None:
 def ensure_default_admin(db: Session) -> None:
     """The default tenant always has a super admin (admin / admin on a fresh install)."""
     if db.scalar(select(User.id).limit(1)) is None:
-        db.add(User(username="admin", name="Super admin", role="superadmin",
+        db.add(User(username="admin", name="Super Admin", role="superadmin",
                     password_hash=hash_password("admin"), must_change_password=True))
         db.commit()
         log.warning("Created default user admin / admin - change the password at first sign-in")
@@ -294,3 +294,7 @@ def ensure_default_admin(db: Session) -> None:
             first.role = "superadmin"
             db.commit()
             log.warning("User %s is now the super admin", first.username)
+    builtin = db.scalar(select(User).where(User.role == "superadmin").order_by(User.id).limit(1))
+    if builtin is not None and builtin.name != "Super Admin":
+        builtin.name = "Super Admin"
+        db.commit()

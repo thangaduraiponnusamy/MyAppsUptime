@@ -19,11 +19,12 @@ type Group = 'reader' | 'contributor';
     <section class="s-section">
       @if (rules(); as r) {
         <table>
-          <thead><tr><th>Feature</th><th>Readers</th><th>Contributors</th><th>Single users</th></tr></thead>
+          <thead><tr><th>Feature</th><th>Admins</th><th>Readers</th><th>Contributors</th><th>Single users</th></tr></thead>
           <tbody>
             @for (f of shown(); track f.key) {
               <tr>
                 <td><b>{{ f.label }}</b><div class="muted small">{{ f.hint }}</div></td>
+                <td><label class="inline muted" title="Admins always have every feature"><input type="checkbox" checked disabled /> Always</label></td>
                 @for (g of groups; track g) {
                   <td><label class="inline"><input type="checkbox" [checked]="r[f.key].roles.includes(g)"
                     (change)="toggle(f.key, g, $any($event.target).checked)" [attr.aria-label]="f.label + ' for ' + g" /> On</label></td>

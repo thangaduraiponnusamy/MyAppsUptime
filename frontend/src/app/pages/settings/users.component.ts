@@ -27,11 +27,12 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
 
       @if (editing(); as u) {
         <form class="s-fields s-box" (ngSubmit)="save()">
-          <label>User name <input name="un" [(ngModel)]="u.username" autocomplete="off" required /></label>
-          <label>Full name <input name="nm" [(ngModel)]="u.name" /></label>
+          @if (u.builtin) { <p class="muted small full">Super Admin: only email and password can be changed.</p> }
+          <label>User name <input name="un" [(ngModel)]="u.username" autocomplete="off" required [disabled]="!!u.builtin" /></label>
+          <label>Full name <input name="nm" [(ngModel)]="u.name" [disabled]="!!u.builtin" /></label>
           <label>Email <input name="em" type="email" [(ngModel)]="u.email" placeholder="Needed for alerts and password reset" /></label>
           <label>Role
-            <select name="role" [(ngModel)]="u.role">
+            <select name="role" [(ngModel)]="u.role" [disabled]="!!u.builtin">
               <option value="reader">Reader</option>
               <option value="contributor">Contributor</option>
               @if (inAdminTenant()) {
@@ -46,7 +47,7 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
             <input name="pw" type="password" [(ngModel)]="u.password" autocomplete="new-password" />
             <small class="muted">At least 8 characters. The user must change it at next sign-in.</small>
           </label>
-          <label class="check"><input type="checkbox" name="act" [(ngModel)]="u.active" /> Active (can sign in)</label>
+          @if (!u.builtin) { <label class="check"><input type="checkbox" name="act" [(ngModel)]="u.active" /> Active (can sign in)</label> }
           <label>Alerts by
             <app-multi-select [options]="alertOptions()" [picked]="alerts()" (pickedChange)="alerts.set($event)" placeholder="No alerts" />
           </label>
@@ -107,7 +108,7 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
                 @if (u.role !== 'superadmin' || auth.isSuper()) {
                   <button class="btn sm" (click)="startReset(u)">Reset password</button>
                 }
-                @if (u.id !== auth.user()?.id || auth.visiting()) { <button class="btn sm danger" (click)="remove(u)">Delete</button> }
+                @if (!u.builtin && (u.id !== auth.user()?.id || auth.visiting())) { <button class="btn sm danger" (click)="remove(u)">Delete</button> }
               </td>
             </tr>
           } @empty {

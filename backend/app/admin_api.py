@@ -350,13 +350,21 @@ def _check_role(db: Session, me: Principal, role: str, user: User | None) -> Non
 @admin.get("/users", response_model=list[UserOut], dependencies=[Depends(require_admin)])
 def list_users(db: Session = Depends(get_db)):
     projects = db.scalars(select(Project)).all()
-    return [_user_out(u, projects) for u in db.scalars(select(User).order_by(User.username)).all()]
+    builtin = _builtin_id(db)
+    return [_user_out(u, projects, builtin) for u in db.scalars(select(User).order_by(User.username)).all()]
 
 
-def _user_out(user: User, projects) -> UserOut:
+def _builtin_id(db: Session) -> int | None:
+    if tenancy.tenant_of(db) != tenancy.DEFAULT:
+        return None
+    return db.scalar(select(func.min(User.id)).where(User.role == "superadmin"))
+
+
+def _user_out(user: User, projects, builtin: int | None = None) -> UserOut:
     out = UserOut.model_validate(user)
     out.project_ids = [p.id for p in projects if user.id in (p.member_ids or [])]
     out.monitor_ids = user.monitor_ids or []
+    out.builtin = user.id == builtin
     return out
 
 
@@ -450,6 +458,10 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), me: Principal =
 @admin.put("/users/{user_id}", response_model=UserOut)
 def update_user(user_id: int, body: UserUpdate, db: Session = Depends(get_db), me: Principal = Depends(require_admin)):
     user = _get(db, User, user_id)
+    builtin = _builtin_id(db)
+    if user.id == builtin and (body.username != user.username or body.name != user.name or body.role != user.role
+                               or not body.active):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Super Admin: only email and password can be changed")
     _unique_username(db, body.username, user.id)
     _check_role(db, me, body.role, user)
     if user.role == "superadmin" and not me.is_super:
@@ -468,7 +480,7 @@ def update_user(user_id: int, body: UserUpdate, db: Session = Depends(get_db), m
     if body.password or not body.active:
         end_all_sessions(db, user.id)
     db.commit()
-    return _user_out(user, db.scalars(select(Project)).all())
+    return _user_out(user, db.scalars(select(Project)).all(), builtin)
 
 
 @admin.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -476,6 +488,8 @@ def delete_user(user_id: int, db: Session = Depends(get_db), me: Principal = Dep
     user = _get(db, User, user_id)
     if me.is_self(user.id):
         raise HTTPException(status.HTTP_409_CONFLICT, "You cannot delete yourself")
+    if user.id == _builtin_id(db):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Super Admin cannot be deleted")
     if user.role in ("admin", "superadmin") and _active_admins(db, user.id) == 0:
         raise HTTPException(status.HTTP_409_CONFLICT, "At least one active admin is required")
     end_all_sessions(db, user.id)
