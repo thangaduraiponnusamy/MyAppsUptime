@@ -945,10 +945,6 @@ label.check input { width: auto; }
   position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; gap: 32px;
   padding: 40px 48px; color: #fff; background: linear-gradient(150deg, #1e1b4b 0%, #312e81 45%, #0e7490 100%);
 }
-.auth-brand::after {
-  content: ""; position: absolute; width: 420px; height: 420px; right: -160px; bottom: -160px; border-radius: 50%;
-  border: 60px solid rgba(255, 255, 255, .05); pointer-events: none;
-}
 .auth-brand .wordmark .my, .auth-brand .wordmark .apps { color: #fff; }
 .auth-brand .wordmark .uptime { background: linear-gradient(90deg, #00cccc, #00e5aa); -webkit-background-clip: text; background-clip: text; }
 .auth-pitch h1 { font-size: 32px; line-height: 1.2; letter-spacing: -.03em; }
@@ -1319,10 +1315,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary-sof
 
 /* sign-in page */
 .auth-brand { background: radial-gradient(circle at 15% 15%, rgba(0, 204, 204, .16), transparent 45%), #000028; }
-.auth-brand::after { border-color: rgba(0, 204, 204, .06); }
 .auth-brand .wordmark .uptime { background: linear-gradient(90deg, #00cccc, #00e5aa); -webkit-background-clip: text; background-clip: text; }
 .auth-pitch li svg { color: #00cccc; }
 .auth-card h2 { font-weight: 700; }
+&[data-theme="dark"] body:has(.auth-page) { background: #000028; }
 
 /* sidebar bottom: theme colour, original shapes */
 .avatar { background: var(--primary); color: var(--on-primary); box-shadow: none; font-weight: 700; }
