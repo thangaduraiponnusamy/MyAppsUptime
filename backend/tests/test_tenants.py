@@ -26,15 +26,19 @@ def test_tenant_lifecycle(client, su, root, data_dir):
     assert client.get("/api/monitors", headers=auth(token)).status_code == 401
 
 
-def test_super_admin_only_manages_tenants(client, root):
-    for path in ("/api/monitors", "/api/users", "/api/settings/general", "/api/projects", "/api/audit",
+def test_super_admin_on_master(client, root):
+    # Tenant data needs an opened tenant
+    for path in ("/api/monitors", "/api/users", "/api/projects", "/api/settings/database", "/api/settings/features",
+                 "/api/export", "/api/maintenance", "/api/status-pages"):
+        assert client.get(path, headers=root).status_code == 403, path
+    # Platform pages work on master
+    for path in ("/api/tenants", "/api/platform/notices", "/api/settings/general", "/api/settings/smtp",
+                 "/api/settings/server", "/api/notifications", "/api/audit", "/api/logins",
                  "/api/security/failed-logins", "/api/vm-jobs", "/api/machines"):
-        r = client.get(path, headers=root)
-        assert r.status_code == 403, path
-    assert client.get("/api/tenants", headers=root).status_code == 200
-    assert client.get("/api/platform/notices", headers=root).status_code == 200
+        assert client.get(path, headers=root).status_code == 200, path
     me = client.get("/api/auth/me", headers=root).json()
     assert me["role"] == "superadmin" and me["tenant"] == "master" and me["username"] == "admin2"
+    assert me["features"] == ["automation"]
 
 
 def test_super_admin_sets_own_email(client, su, root):

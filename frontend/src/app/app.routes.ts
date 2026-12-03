@@ -1,6 +1,6 @@
 import { Routes } from '@angular/router';
 import { ShellComponent } from './shell.component';
-import { adminGuard, authGuard, editGuard, featureGuard, projectGuard, superGuard, tenantGuard } from './core/auth.guard';
+import { adminGuard, authGuard, editGuard, featureGuard, manageGuard, projectGuard, superGuard, tenantGuard } from './core/auth.guard';
 import { DashboardComponent } from './pages/dashboard.component';
 import { ActivityComponent } from './pages/activity.component';
 import { MonitorDetailComponent } from './pages/monitor-detail.component';
@@ -45,15 +45,15 @@ export const routes: Routes = [
       { path: 'maintenance', component: MaintenanceComponent, canActivate: [featureGuard('maintenance')], title: 'Maintenance - MyAppsUptime' },
       { path: 'notifications', redirectTo: 'settings/notifications' },
       { path: 'status-pages', component: StatusPagesComponent, canActivate: [featureGuard('status_pages')], title: 'Status pages - MyAppsUptime' },
-      { path: 'automation', component: VmsComponent, canActivate: [adminGuard], data: { tab: 'machines' }, title: 'Servers - MyAppsUptime' },
+      { path: 'automation', component: VmsComponent, canActivate: [manageGuard], data: { tab: 'machines' }, title: 'Servers - MyAppsUptime' },
       { path: 'automation/jobs', component: VmsComponent, canActivate: [featureGuard('automation')], data: { tab: 'jobs' }, title: 'Jobs - MyAppsUptime' },
       {
         path: 'settings',
         component: SettingsComponent,
         children: [
           { path: '', redirectTo: 'general', pathMatch: 'full' },
-          { path: 'general', component: GeneralSettingsComponent, canActivate: [tenantGuard], title: 'General settings - MyAppsUptime' },
-          { path: 'notifications', component: NotificationSettingsComponent, canActivate: [adminGuard], title: 'Notifications - MyAppsUptime' },
+          { path: 'general', component: GeneralSettingsComponent, title: 'General settings - MyAppsUptime' },
+          { path: 'notifications', component: NotificationSettingsComponent, canActivate: [manageGuard], title: 'Notifications - MyAppsUptime' },
           { path: 'teams', redirectTo: 'projects' },
           { path: 'projects', component: ProjectSettingsComponent, canActivate: [projectGuard], title: 'Projects - MyAppsUptime' },
           { path: 'users', component: UserSettingsComponent, canActivate: [adminGuard], title: 'Users - MyAppsUptime' },
@@ -63,8 +63,8 @@ export const routes: Routes = [
           { path: 'notices', component: NoticeSettingsComponent, canActivate: [superGuard], title: 'Platform notices - MyAppsUptime' },
           { path: 'security', component: SecuritySettingsComponent, title: 'Security - MyAppsUptime' },
           { path: 'sign-in', redirectTo: 'security' },
-          { path: 'audit', component: AuditSettingsComponent, canActivate: [adminGuard], title: 'Audit log - MyAppsUptime' },
-          { path: 'backup', component: BackupSettingsComponent, canActivate: [adminGuard], title: 'Backup - MyAppsUptime' },
+          { path: 'audit', component: AuditSettingsComponent, canActivate: [manageGuard], title: 'Audit log - MyAppsUptime' },
+          { path: 'backup', component: BackupSettingsComponent, canActivate: [manageGuard], title: 'Backup - MyAppsUptime' },
           { path: 'about', component: AboutSettingsComponent, title: 'About - MyAppsUptime' },
         ],
       },

@@ -244,16 +244,27 @@ def test_shrink_and_clear_stats(client, su):
     assert cleared["heartbeats"] == 0 and cleared["incidents"] == 0
 
 
-def test_server_settings_come_from_env(client, su, monkeypatch):
+def test_server_settings_come_from_env(client, su, root, monkeypatch):
     with tenancy.session_for(MAIN) as db:
         assert config.get_setting(db, "server")["backup_keep_days"] == 7
+    assert client.get("/api/settings/server", headers=su).status_code == 403  # super admin only
+    r = client.put("/api/settings/server", json={"backup_enabled": True, "backup_keep_days": 9, "dns_cache": False,
+                                                "allow_private_targets": False, "allowed_cidrs": ["10.1.0.0/16"]},
+                   headers=root)
+    assert r.status_code == 200 and r.json()["backup_keep_days"] == 9 and r.json()["env_fixed"] == []
     monkeypatch.setenv("BACKUP_KEEP_DAYS", "5")
     monkeypatch.setenv("DNS_CACHE", "true")
     monkeypatch.setenv("ALLOWED_CIDRS", "10.0.0.0/8, bad")
     with tenancy.session_for(MAIN) as db:
         server = config.get_setting(db, "server")
     assert server["backup_keep_days"] == 5 and server["dns_cache"] is True and server["allowed_cidrs"] == ["10.0.0.0/8"]
-    assert client.get("/api/settings/server", headers=su).status_code in (404, 405)
+    out = client.get("/api/settings/server", headers=root).json()
+    assert out["backup_keep_days"] == 5 and set(out["env_fixed"]) == {"backup_keep_days", "dns_cache", "allowed_cidrs"}
+    monkeypatch.delenv("BACKUP_KEEP_DAYS")
+    monkeypatch.delenv("DNS_CACHE")
+    monkeypatch.delenv("ALLOWED_CIDRS")
+    client.put("/api/settings/server", json={"backup_enabled": True, "backup_keep_days": 7, "dns_cache": True,
+                                             "allow_private_targets": False, "allowed_cidrs": []}, headers=root)
     assert client.get("/api/settings/database", headers=new_tenant(client, "gamma")).status_code == 200
 
 

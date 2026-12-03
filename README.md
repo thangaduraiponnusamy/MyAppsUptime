@@ -77,15 +77,15 @@ Data is stored in the `myappsuptime-data` Docker volume.
 | Settings page | What you set |
 |---|---|
 | Tenants | Super admin only: add, rename, disable or delete tenants, set the password of a tenant's sign-in user, open a tenant |
-| General | Auto refresh (default 5 seconds), app URL for links in alerts, how long to keep logs (default 1 year), alert after N failed checks (default 3), expiry warning days (default 30, 14, 7), database shrink / clear, server backup and DNS cache (super admin) |
-| Notifications | Teams, email, Telegram, Discord, Google Chat, ntfy, Slack or webhook channels, and the email (SMTP) server |
+| General | Auto refresh (default 5 seconds), app URL for links in alerts, how long to keep logs (default 1 year) and the audit log (default 365 days), alert after N failed checks (default 3), expiry warning days (default 30, 14, 7), database shrink / clear. Super admin: app URL and time zone are the default for tenants |
+| Notifications | Teams, email, Telegram, Discord, Google Chat, ntfy, Slack or webhook channels, and the email (SMTP) server. Super admin: his own job and server alerts; his email server is the default for tenants |
 | Projects | Projects, their members, contributors and how they send alerts |
 | Users | Add users, set role, projects or single services, how they get alerts, reset a password |
 | Features | Admins: share Maintenance, Status pages and Automation with readers, contributors or single users |
-| Security | Your account, password, how you get alerts (Email, Telegram, ...), active sessions. Readers and contributors also see their own sign-ins |
+| Security | Your account, password, how you get alerts (Email, Telegram, ...), active sessions. Readers, contributors and the super admin also see their own sign-ins. Admins: failed sign-ins. Super admin: failed sign-ins of all teams, monitor targets |
 | Sign-in (Auth0) | Super admin: Auth0 sign-in for all tenants |
-| Audit log | Admins: every sign-in and every change. Search, filter by type and time, CSV export |
-| Backup | Export and import as JSON |
+| Audit log | Admins and super admin: every sign-in and every change. Search, filter by type and time, CSV export |
+| Backup | Export and import as JSON. Super admin: daily database backup, keep days, Backup now, DNS cache |
 | About | Version and GitHub link |
 
 ## How it works
@@ -134,7 +134,8 @@ flowchart TD
 
 **Tenants**
 
-- The default tenant is `master` (fixed, cannot be renamed, disabled or deleted). Only the super admin `admin2` lives there. He manages tenants and platform notices.
+- The default tenant is `master` (fixed, cannot be renamed, disabled or deleted). Only the super admin `admin2` lives there.
+- In master the super admin has: Tenants, Platform notices, Automation (his own servers and jobs), and Settings > General, Notifications, Security, Audit log, Backup. Monitors, projects and users need an opened tenant.
 - Each tenant has its own projects, services, users, roles and features, and its own database file: `tenants/<tenant>.db` (change the folder with `TENANT_DATA_DIR`).
 - A new tenant gets a **sign-in user** with the same name as the tenant ID (for example tenant ID `acme` = user `acme`). It is an admin. It cannot be renamed, deleted, disabled or given another role.
 - The sign-in user adds more users and can make them admins. Every admin of a tenant has the same rights.
@@ -169,7 +170,7 @@ Older user names with other characters keep working until they are changed.
 
 | Role | Can do |
 |---|---|
-| Super admin | `admin2` in master: tenants and platform notices. Can open a tenant and work there as admin. Only one who manages servers and deletes jobs |
+| Super admin | `admin2` in master: tenants, platform notices, his own automation, server backup, failed sign-ins of all teams, audit log. Can open a tenant and work there as admin |
 | Admin | Everything inside their own tenant (the sign-in user and every user with the Admin role) |
 | Contributor | Sees their projects. Adds, edits, pauses services in them. Cannot delete |
 | Reader | Sees their projects and single services, acknowledges incidents, runs a check |

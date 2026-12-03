@@ -18,7 +18,7 @@ FEATURES = {
 
 def can_use(db: Session, user: Principal, key: str) -> bool:
     if user.is_super and not user.visiting:
-        return False  # the super admin only manages tenants, unless he opened one
+        return key == "automation"  # on master only automation; the rest needs an opened tenant
     if user.is_admin:
         return True
     rule = get_setting(db, "features").get(key) or {}

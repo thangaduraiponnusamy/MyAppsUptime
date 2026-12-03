@@ -15,7 +15,7 @@ export const authGuard: CanActivateFn = (_, state) => {
   );
 };
 
-/** On master the super admin only has tenants, platform notices and his own account. */
+/** Monitor pages need a tenant: on master the super admin goes to Tenants. */
 export const tenantGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
   return !auth.onMaster() || inject(Router).createUrlTree(['/settings/tenants']);
@@ -24,6 +24,12 @@ export const tenantGuard: CanActivateFn = () => {
 export const adminGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
   return auth.isAdmin() || inject(Router).createUrlTree(['/']);
+};
+
+/** Tenant admins, and the super admin on master. */
+export const manageGuard: CanActivateFn = () => {
+  const auth = inject(AuthService);
+  return auth.canManage() || inject(Router).createUrlTree(['/']);
 };
 
 /** Admins and project admins. */

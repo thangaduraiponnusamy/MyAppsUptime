@@ -5,7 +5,7 @@ import tempfile
 from datetime import timedelta
 from pathlib import Path
 
-from conftest import auth, new_tenant
+from conftest import MAIN, auth, new_tenant
 
 from app.models import utcnow
 
@@ -98,6 +98,18 @@ def test_automation_is_a_tenant_feature(client, su):
     assert client.get("/api/machines", headers=reader).status_code == 403  # servers stay with admins
     features["automation"] = {"roles": [], "users": []}
     client.put("/api/settings/features", json=features, headers=su)
+
+
+def test_super_admin_automation_on_master_and_in_tenant(client, su, root):
+    server = {"name": "rootbox", "host": "203.0.113.5", "username": "ops", "auth": "password", "password": "x"}
+    assert client.post("/api/machines", json=server, headers=root).status_code == 201
+    assert [m["name"] for m in client.get("/api/machines", headers=root).json()] == ["rootbox"]
+    assert "rootbox" not in [m["name"] for m in client.get("/api/machines", headers=su).json()]
+    # In an opened tenant he sees the tenant's servers, not the master ones
+    visiting = {**root, "X-Tenant": MAIN}
+    assert "rootbox" not in [m["name"] for m in client.get("/api/machines", headers=visiting).json()]
+    mid = client.get("/api/machines", headers=root).json()[0]["id"]
+    assert client.delete(f"/api/machines/{mid}", headers=root).status_code == 204
 
 
 SPLIT = """

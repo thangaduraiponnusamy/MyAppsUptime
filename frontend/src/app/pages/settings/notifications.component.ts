@@ -2,6 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiService, errorText } from '../../core/api.service';
+import { AuthService } from '../../core/auth.service';
 import { ConfirmService } from '../../core/confirm.service';
 import { Channel, ChannelType, Project, SmtpSettings } from '../../core/models';
 import { MultiSelectComponent } from '../../shared/multi-select.component';
@@ -42,8 +43,12 @@ const emptyChannel = (): Channel => ({
   imports: [FormsModule, MultiSelectComponent],
   template: `
     <h2 class="s-title">Notifications</h2>
+    @if (auth.onMaster()) {
+      <p class="muted">Your alerts: failed or recovered automation jobs and servers. Channels without tags get them.</p>
+    } @else {
     <p class="muted">Alerts go out when a monitor goes down, becomes degraded or recovers.
       Members of a project also get emails for that project (see Projects).</p>
+    }
 
     <section class="s-section">
       <div class="s-head">
@@ -81,11 +86,13 @@ const emptyChannel = (): Channel => ({
               }
             </label>
           }
+          @if (!auth.onMaster()) {
           <label class="full">Projects
             <app-multi-select [options]="projectOptions()" [picked]="chanProjects()" (pickedChange)="setProjects(c, $event)"
               placeholder="All projects" empty="No projects yet." />
             <small class="muted">None selected = all projects. A project can also pick its own channels in Projects.</small>
           </label>
+          }
           <label class="full">Only for tags (optional, comma separated)
             <input name="tags" [(ngModel)]="tagsText" placeholder="prod, critical" />
           </label>
@@ -99,17 +106,19 @@ const emptyChannel = (): Channel => ({
       }
 
       <table>
-        <thead><tr><th>Name</th><th>Type</th><th>Sends to</th><th class="hide-sm">Projects</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Type</th><th>Sends to</th>@if (!auth.onMaster()) { <th class="hide-sm">Projects</th> }<th></th></tr></thead>
         <tbody>
           @for (c of channels(); track c.id) {
             <tr [class.muted]="!c.active">
               <td><b>{{ c.name }}</b> @if (!c.active) { <span class="tag">off</span> }</td>
               <td><span class="type-badge">{{ typeLabels[c.type] }}</span></td>
               <td class="ellipsis">{{ sendsTo(c) }}</td>
+              @if (!auth.onMaster()) {
               <td class="hide-sm">
                 @for (n of projectNames(c); track n) { <span class="tag">{{ n }}</span> } @empty { <span class="muted">All</span> }
                 @for (t of c.tags; track t) { <span class="tag">#{{ t }}</span> }
               </td>
+              }
               <td class="row nowrap">
                 <button class="btn sm" (click)="test(c)">Test</button>
                 <button class="btn sm" (click)="edit(c)">Edit</button>
@@ -117,7 +126,7 @@ const emptyChannel = (): Channel => ({
               </td>
             </tr>
           } @empty {
-            <tr><td colspan="5" class="empty">No channels yet. Add Teams or email to get alerts.</td></tr>
+            <tr><td [attr.colspan]="auth.onMaster() ? 4 : 5" class="empty">No channels yet. Add Teams or email to get alerts.</td></tr>
           }
         </tbody>
       </table>
@@ -126,7 +135,7 @@ const emptyChannel = (): Channel => ({
 
     <section class="s-section">
       <h3>Push on this device</h3>
-      <p class="muted">Get down, up and warning alerts for your services as browser notifications on this device.
+      <p class="muted">Get {{ auth.onMaster() ? 'your alerts' : 'down, up and warning alerts for your services' }} as browser notifications on this device.
         Needs HTTPS (or localhost).</p>
       <p>Status: <b>{{ pushLabels[pushState()] }}</b></p>
       <div class="row">
@@ -143,6 +152,7 @@ const emptyChannel = (): Channel => ({
       <h3>Email server (SMTP)</h3>
       <p class="muted">Needed for email alerts and password reset emails. Office 365: smtp.office365.com, 587, STARTTLS.
         Gmail: smtp.gmail.com, 465, SSL/TLS, with an app password (Google account > Security > App passwords).
+        @if (auth.onMaster()) { <b>This is also the default email server for tenants that have none.</b> }
         @if (adminSmtp() && !smtp.host) { <b>Not set: the admin's email server is used.</b> }</p>
       <form class="s-fields" (ngSubmit)="saveSmtp()">
         <label>Host <input name="host" [(ngModel)]="smtp.host" placeholder="smtp.office365.com" /></label>
@@ -170,6 +180,7 @@ const emptyChannel = (): Channel => ({
 })
 export class NotificationSettingsComponent {
   private api = inject(ApiService);
+  auth = inject(AuthService);
   private confirm = inject(ConfirmService);
   readonly types: ChannelType[] = ['teams', 'email', 'telegram', 'discord', 'googlechat', 'ntfy', 'slack', 'webhook'];
   readonly typeLabels = TYPE_LABELS;
@@ -203,8 +214,9 @@ export class NotificationSettingsComponent {
   constructor() {
     this.load();
     this.refreshPush();
-    this.api.projects().subscribe((p) => this.projects.set(p));
     this.api.smtp().subscribe((s) => (this.smtp = s));
+    if (this.auth.onMaster()) return;  // no projects on master; its SMTP is the default itself
+    this.api.projects().subscribe((p) => this.projects.set(p));
     this.api.adminDefaults().subscribe((d) => this.adminSmtp.set(d.smtp));
   }
 

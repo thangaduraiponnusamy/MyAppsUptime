@@ -36,7 +36,8 @@ PAGES = ["/", "/activity", "/incidents", "/maintenance", "/monitors/new", "/stat
          "/automation/jobs", "/settings/general", "/settings/notifications", "/settings/projects", "/settings/users",
          "/settings/features", "/settings/locations", "/settings/security", "/settings/audit", "/settings/backup",
          "/settings/about"]
-SUPER_PAGES = ["/settings/tenants", "/settings/notices", "/settings/security", "/settings/about"]
+SUPER_PAGES = ["/settings/tenants", "/settings/notices", "/automation", "/automation/jobs", "/settings/general",
+               "/settings/notifications", "/settings/security", "/settings/audit", "/settings/backup", "/settings/about"]
 
 
 def _visit_all(page, base: str, paths: list[str], prefix: str = "") -> None:
@@ -84,17 +85,27 @@ def test_pages_render_without_errors(page, server):
 
 
 def test_super_admin_pages(page, server):
-    """admin2 only manages tenants and platform notices; tenant pages send him back to Tenants."""
+    """admin2 on master: tenants, notices, automation and platform settings; monitor pages send him back to Tenants."""
     base, _ = server
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("response", lambda r: "/api/" in r.url and r.status >= 400 and errors.append(f"{r.status} {r.url}"))
     sign_in(page, base, "admin2", "Tenants")
     expect(page).to_have_url(f"{base}/settings/tenants")
     expect(page.locator("td", has_text="Main").first).to_be_visible()
-    for path in ("/", "/settings/users", "/automation"):
+    for path in ("/", "/settings/users", "/activity"):
         page.goto(f"{base}{path}")
         page.get_by_role("heading", name="Tenants", exact=True).wait_for()
         expect(page).to_have_url(f"{base}/settings/tenants")
+    page.goto(f"{base}/settings/general")
+    expect(page.get_by_text("Sign-in history rows")).to_be_visible()
+    expect(page.get_by_text("Alert rows per page")).to_have_count(0)
+    expect(page.get_by_text("Keep audit log for (days)")).to_be_visible()
+    page.goto(f"{base}/settings/backup")
+    expect(page.get_by_role("button", name="Backup now")).to_be_visible()
+    page.goto(f"{base}/settings/security")
+    expect(page.get_by_role("heading", name="Monitor targets")).to_be_visible()
+    expect(page.get_by_text("All teams, plus unknown user names")).to_be_visible()
     _visit_all(page, base, SUPER_PAGES, "super_")
     assert errors == []
 

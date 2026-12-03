@@ -166,32 +166,40 @@ def record_failure(username: str, tenant: str, ip: str, device: str, reason: str
                              f"IP address: {ip}", f"Device: {device or '-'}"])
 
 
+def _scope(me: Principal) -> str | None:
+    """Tenant whose sign-ins the user may see; None = all tenants (the super admin on master)."""
+    return None if me.is_super and not me.visiting else me.active
+
+
 @admin.get("/failed-logins", response_model=FailedLoginsOut)
 def failed_logins(hours: int = 24, start: datetime | None = None, end: datetime | None = None, limit: int = 500,
                   me: Principal = Depends(require_admin)):
-    """Failed sign-ins, locked accounts and blocked addresses of the admin's own tenant."""
-    now, slug = utcnow(), me.tenant
-    team = tenancy.name(slug)
+    """Failed sign-ins, locked accounts and blocked addresses of the tenant (all tenants for the super admin)."""
+    now, slug = utcnow(), _scope(me)
     since = start or now - timedelta(hours=max(1, min(hours, 24 * 90)))
-    query = select(FailedLogin).where(FailedLogin.created_at >= since, FailedLogin.tenant == slug)
+    query = select(FailedLogin).where(FailedLogin.created_at >= since)
+    if slug is not None:
+        query = query.where(FailedLogin.tenant == slug)
     if end:
         query = query.where(FailedLogin.created_at < end)
     with tenancy.session_for(tenancy.DEFAULT) as db:
         rows = db.scalars(query.order_by(FailedLogin.created_at.desc(), FailedLogin.id.desc())
                           .limit(max(1, min(limit, 5000)))).all()
-        events = [FailedLoginOut.model_validate(r).model_copy(update={"tenant_name": team}) for r in rows]
+        events = [FailedLoginOut.model_validate(r).model_copy(
+            update={"tenant_name": tenancy.name(r.tenant) if r.tenant else ""}) for r in rows]
     locked = []
-    with tenancy.session_for(slug) as db:
-        for user in db.scalars(select(User).where(User.locked_until > now).order_by(User.username)):
-            until = aware(user.locked_until)
-            locked.append(LockedAccountOut(username=user.username, tenant=slug, tenant_name=team,
-                                           locked_until=until, reported=until - now > timedelta(days=1)))
+    for s in ([slug] if slug is not None else tenancy.slugs(active_only=False)):
+        with tenancy.session_for(s) as db:
+            for user in db.scalars(select(User).where(User.locked_until > now).order_by(User.username)):
+                until = aware(user.locked_until)
+                locked.append(LockedAccountOut(username=user.username, tenant=s, tenant_name=tenancy.name(s),
+                                               locked_until=until, reported=until - now > timedelta(days=1)))
     with tenancy.session_for(tenancy.DEFAULT) as db:
         db.execute(delete(BlockedIp).where(BlockedIp.until <= now - BLOCK_WINDOW))
         db.commit()
-        mine = _tenant_ips(db, slug)
+        mine = _tenant_ips(db, slug) if slug is not None else None
         blocked = [BlockedIpOut.model_validate(r) for r in db.scalars(
-            select(BlockedIp).where(BlockedIp.until > now).order_by(BlockedIp.ip)) if r.ip in mine]
+            select(BlockedIp).where(BlockedIp.until > now).order_by(BlockedIp.ip)) if mine is None or r.ip in mine]
     return FailedLoginsOut(events=events, locked=locked, blocked=blocked)
 
 
@@ -205,7 +213,8 @@ def unblock_ip(body: IpBlockIn, me: Principal = Depends(require_admin)):
     ip = body.ip.strip()
     with tenancy.session_for(tenancy.DEFAULT) as db:
         row = db.get(BlockedIp, ip)
-        if row is None or ip not in _tenant_ips(db, me.tenant):
+        slug = _scope(me)
+        if row is None or (slug is not None and ip not in _tenant_ips(db, slug)):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Address not found")
         row.until = utcnow()
         db.commit()
@@ -214,7 +223,10 @@ def unblock_ip(body: IpBlockIn, me: Principal = Depends(require_admin)):
 
 @admin.post("/accounts/unlock")
 def unlock(body: UnlockIn, me: Principal = Depends(require_admin)):
-    with tenancy.session_for(me.tenant) as db:
+    slug = _scope(me) or tenancy.canonical(body.tenant.strip().lower() or tenancy.DEFAULT)
+    if not tenancy.exists(slug):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    with tenancy.session_for(slug) as db:
         user = db.scalar(select(User).where(func.lower(User.username) == body.username.strip().lower()))
         if user is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")

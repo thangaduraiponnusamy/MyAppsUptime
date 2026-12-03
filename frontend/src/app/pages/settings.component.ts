@@ -3,20 +3,20 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { IconComponent } from '../shared/icon.component';
 
-// who: all = everyone in a tenant, admin = admins of the tenant, project = admins and project admins,
-// super = the super admin on master, any = everyone
-export const SETTINGS_SECTIONS: { path: string; label: string; icon: string; who: 'all' | 'admin' | 'project' | 'super' | 'any' }[] = [
+// who: admin = admins of the tenant, manage = admins and the super admin on master,
+// project = admins and project admins, super = the super admin on master, any = everyone
+export const SETTINGS_SECTIONS: { path: string; label: string; icon: string; who: 'admin' | 'manage' | 'project' | 'super' | 'any' }[] = [
   { path: 'tenants', label: 'Tenants', icon: 'globe', who: 'super' },
   { path: 'notices', label: 'Platform notices', icon: 'bell', who: 'super' },
-  { path: 'general', label: 'General', icon: 'sliders', who: 'all' },
-  { path: 'notifications', label: 'Notifications', icon: 'bell', who: 'admin' },
+  { path: 'general', label: 'General', icon: 'sliders', who: 'any' },
+  { path: 'notifications', label: 'Notifications', icon: 'bell', who: 'manage' },
   { path: 'projects', label: 'Projects', icon: 'folder', who: 'project' },
   { path: 'users', label: 'Users', icon: 'users', who: 'admin' },
   { path: 'features', label: 'Features', icon: 'check-circle', who: 'admin' },
   { path: 'locations', label: 'Private locations', icon: 'network', who: 'admin' },
   { path: 'security', label: 'Security', icon: 'shield', who: 'any' },
-  { path: 'audit', label: 'Audit log', icon: 'history', who: 'admin' },
-  { path: 'backup', label: 'Backup', icon: 'database', who: 'admin' },
+  { path: 'audit', label: 'Audit log', icon: 'history', who: 'manage' },
+  { path: 'backup', label: 'Backup', icon: 'database', who: 'manage' },
   { path: 'about', label: 'About', icon: 'info', who: 'any' },
 ];
 
@@ -40,7 +40,7 @@ export class SettingsComponent {
   private auth = inject(AuthService);
   sections = computed(() => {
     const a = this.auth;
-    const can = { any: true, super: a.onMaster(), all: !a.onMaster(), admin: a.isAdmin(),
+    const can = { any: true, super: a.onMaster(), admin: a.isAdmin(), manage: a.canManage(),
                   project: a.isAdmin() || a.adminProjects().length > 0 };
     return SETTINGS_SECTIONS.filter((s) => can[s.who]);
   });

@@ -134,16 +134,18 @@ export class ShellComponent {
     { path: '/automation', label: 'Automation', icon: 'server', feature: 'automation', caption: 'Manage' },
     { path: '/settings', label: 'Settings', icon: 'cog' },
   ];
-  // The super admin only manages tenants and platform notices
+  // The super admin on master: tenants, platform notices, his own automation and the platform settings
   private readonly superNav: { path: string; label: string; icon: string; feature?: FeatureKey; caption?: string }[] = [
     { path: '/settings/tenants', label: 'Tenants', icon: 'globe', caption: 'Platform' },
     { path: '/settings/notices', label: 'Platform notices', icon: 'bell' },
+    { path: '/automation', label: 'Automation', icon: 'server', caption: 'Manage' },
+    { path: '/settings/general', label: 'Settings', icon: 'cog' },
   ];
   nav = computed(() => (this.auth.onMaster() ? this.superNav : this.tenantNav));
 
   // Admins manage servers; others with Automation open the jobs
   linkOf(path: string): string {
-    return path === '/automation' && !this.auth.isAdmin() ? '/automation/jobs' : path;
+    return path === '/automation' && !this.auth.canManage() ? '/automation/jobs' : path;
   }
 
   initials = computed(() => {

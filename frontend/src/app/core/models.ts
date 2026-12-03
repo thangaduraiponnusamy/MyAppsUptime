@@ -345,6 +345,19 @@ export interface GeneralSettings {
   down_after_checks: number;
   expiry_warn_days: number[];
   domain_expiry: boolean;
+  audit_keep_days: number;
+}
+
+/** Whole server (super admin): daily backup, DNS cache, monitor targets. */
+export interface ServerSettings {
+  backup_enabled: boolean;
+  backup_keep_days: number;
+  dns_cache: boolean;
+  allow_private_targets: boolean;
+  allowed_cidrs: string[];
+  backup_dir?: string;
+  backups?: { name: string; size_kb: number }[];
+  env_fixed?: string[];
 }
 
 export interface Machine {

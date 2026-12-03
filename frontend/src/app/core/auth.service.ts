@@ -34,6 +34,8 @@ export class AuthService {
   readonly isAdmin = computed(() => ['admin', 'superadmin'].includes(this.user()?.role ?? '') && (!this.isSuper() || this.visiting()));
   /** Signed in as the super admin and on the master pages (tenants, notices). */
   readonly onMaster = computed(() => this.isSuper() && !this.visiting());
+  /** Tenant admin, or the super admin on master (general, notifications, automation, backup, audit log). */
+  readonly canManage = computed(() => this.isAdmin() || this.onMaster());
   /** Projects where the user is project admin (may change members and roles). */
   readonly adminProjects = computed(() => this.user()?.admin_project_ids ?? []);
   /** Projects where the user may add and change services; null = all. */

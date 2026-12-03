@@ -64,8 +64,10 @@ SHARED_WRITES = re.compile(r"^(POST /api/monitors|PUT /api/monitors/\d+|POST /ap
                            r"|POST /api/status-pages|(PUT|DELETE) /api/status-pages/\d+"
                            r"|PUT /api/projects/\d+"
                            r"|POST /api/vm-jobs|PUT /api/vm-jobs/\d+|POST /api/vm-jobs/\d+/run)$")
-# The super admin only manages tenants and platform notices, unless he opened a tenant
-SUPER_PATHS = re.compile(r"^/api/(tenants|platform)(/|$)")
+# On master the super admin has tenants, platform notices and the platform pages (general, notifications,
+# automation, security, audit log, server backup); everything else needs an opened tenant
+SUPER_PATHS = re.compile(r"^/api/(tenants|platform|settings/(general|defaults|smtp|server)|notifications|push"
+                         r"|audit|logins|security|machines|vm-jobs)(/|$)")
 SUPER_NAME = "admin2"
 
 
@@ -265,7 +267,7 @@ def require_user(request: Request, user: Principal = Depends(current_user)) -> P
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Password change required")
     path = request.url.path
     if user.is_super and not user.visiting and not SUPER_PATHS.match(path):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "The super admin only manages tenants")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Open a tenant first")
     if (request.method != "GET" and not user.is_admin and not MEMBER_WRITES.match(path)
             and not SHARED_WRITES.match(f"{request.method} {path}")):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can change this")

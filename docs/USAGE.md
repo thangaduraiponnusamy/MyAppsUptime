@@ -286,14 +286,14 @@ What is stored and how:
 |---|---|---|
 | Sign-in limit | `LOGIN_IP_PER_MIN`, `LOGIN_USER_PER_MIN` (default 10) | Too many sign-ins per minute get "Too many attempts" |
 | Account lock | fixed | 3 wrong passwords in a row lock the account for 15 minutes. Super admins are never locked |
-| Failed sign-ins | Settings > Security (super admin) | All teams: time, user, team, IP, device, reason. Unlock button for locked accounts. Kept 90 days |
+| Failed sign-ins | Settings > Security (admin, super admin) | Admins: their tenant. Super admin: all teams, with a Team column. Time, user, IP, device, reason. Unlock button for locked accounts. Kept 90 days |
 | IP block | `LOGIN_BLOCK_FAILS` (default 10), `LOGIN_BLOCK_MIN` (default 60) | An IP with 10 failed sign-ins in 15 minutes is blocked for 60 minutes and super admins get a mail. Block button on each failed sign-in (24 hours), Unblock button in the blocked list. Super admins can still sign in from a blocked IP |
 | Security emails | Super admins with an email | Mail when an account locks, after 3 tries with an unknown user name, after 5 failed sign-ins in an hour (per user, or one IP trying several users). Max 1 mail per user / IP per hour |
 | New sign-in email | Users with an email | Mail on sign-in from a new device or IP. "This wasn't me" link signs out all sessions and locks the account (super admin: sign out only). Unlock in Settings > Security or reset the password |
 | Active sessions | Settings > Security | See where you are signed in, revoke one or sign out all others |
 | Monitor targets | Settings > Security (super admin) | Server checks cannot reach private, local or metadata addresses. Allow private targets or add allowed networks (CIDR). Private locations are not limited |
 | Metadata address | `ALLOW_METADATA=1` | Allows 169.254.169.254 (blocked by default, even with the settings above) |
-| Audit log | Settings > Audit log (admin) | Every sign-in and change. Cannot be edited; secrets and passwords are never stored. Search, type filter, time range, pages of 50, CSV export. Kept `audit_keep_days` (default 365) |
+| Audit log | Settings > Audit log (admin, super admin) | Every sign-in and change. Cannot be edited; secrets and passwords are never stored. Search, type filter, time range, pages of 50, CSV export. Kept as set in Settings > General > Keep audit log for (default 365 days, 30 to 3650) |
 
 ### Container
 

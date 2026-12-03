@@ -1,6 +1,8 @@
+import asyncio
 import csv
 import io
 import logging
+import os
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -11,19 +13,19 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from . import audit as audit_log
-from . import access, login_guard, notifier, tenancy
+from . import access, backup, dnscache, login_guard, notifier, tenancy
 from .api import DEFAULT_PROJECT, default_project
 from .auth import (ACCOUNT_LOCK_AFTER, ACCOUNT_LOCK_MIN, LOGIN_IP_PER_MIN, LOGIN_USER_PER_MIN, RESET_MIN, SUPER_NAME,
                    Principal, bearer, can_open_tenants, check_lock, client_ip, create_reset_token, create_session, current_user,
                    end_all_sessions, end_session, get_db, hash_password, rate_limit, record_fail,
-                   require_admin, require_user, token_tenant, use_reset_token, verify_password,
+                   require_admin, require_super, require_user, token_tenant, use_reset_token, verify_password,
                    visible_monitor_ids)
-from .config import APP_VERSION, get_setting, put_setting
+from .config import APP_VERSION, SERVER_ENV, get_setting, put_setting
 from .models import (AlertEvent, AuditEvent, AuthToken, Heartbeat, Incident, IncidentAck, LoginEvent, Machine, Monitor,
                      NotificationChannel, Project, PushSubscription, User, VmJob, aware, utcnow)
 from .schemas import (ALERT_EMAIL, EMAIL_PATTERN, AlertChannelsIn, AlertOption, AuditEventOut, DatabaseInfo,
                       FeatureSettings, ForgotIn, GeneralSettings, LoginEventOut, LoginIn, LoginOut, MeOut, PasswordIn,
-                      ProjectIn, ProjectOut, ResetIn, SessionOut, SmtpOut, SmtpSettings,
+                      ProjectIn, ProjectOut, ResetIn, ServerOut, ServerSettings, SessionOut, SmtpOut, SmtpSettings,
                       SmtpTestIn, UserCreate, UserOut, UserUpdate)
 
 log = logging.getLogger(__name__)
@@ -753,3 +755,36 @@ def clear_stats(db: Session = Depends(get_db)):
     db.execute(update(Monitor).values(fail_count=0))
     db.commit()
     return _db_info(db)
+
+
+# ---------- whole server (super admin): daily backup, DNS cache, monitor targets ----------
+
+def _server_out(value: dict) -> ServerOut:
+    fixed = [k for k, name in SERVER_ENV.items() if os.getenv(name, "").strip()]
+    return ServerOut(**value, backup_dir=str(backup.backup_dir()), backups=backup.list_all(), env_fixed=fixed)
+
+
+@admin.get("/settings/server", response_model=ServerOut, dependencies=[Depends(require_super)])
+def server_settings():
+    with tenancy.session_for(tenancy.DEFAULT) as db:
+        return _server_out(get_setting(db, "server"))
+
+
+@admin.put("/settings/server", response_model=ServerOut, dependencies=[Depends(require_super)])
+def save_server(body: ServerSettings):
+    with tenancy.session_for(tenancy.DEFAULT) as db:
+        put_setting(db, "server", body.model_dump())
+        value = get_setting(db, "server")  # environment variables still win
+    dnscache.enable(value["dns_cache"])
+    return _server_out(value)
+
+
+@admin.post("/settings/server/backup", response_model=ServerOut, dependencies=[Depends(require_super)])
+async def backup_now():
+    if not backup.supported():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Backups work with SQLite databases only")
+    with tenancy.session_for(tenancy.DEFAULT) as db:
+        value = get_setting(db, "server")
+    await asyncio.to_thread(backup.run)
+    await asyncio.to_thread(backup.prune, int(value["backup_keep_days"]))
+    return _server_out(value)

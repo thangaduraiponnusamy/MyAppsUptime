@@ -517,7 +517,7 @@ class IpBlockIn(BaseModel):
 
 
 class UnlockIn(BaseModel):
-    tenant: str = Field(default="", max_length=30)  # not used: admins unlock in their own tenant
+    tenant: str = Field(default="", max_length=30)  # only for the super admin on master; admins unlock in their tenant
     username: str = Field(min_length=1, max_length=60)
 
 
@@ -757,6 +757,7 @@ class BackupInfo(BaseModel):
 class ServerOut(ServerSettings):
     backup_dir: str
     backups: list[BackupInfo]
+    env_fixed: list[str] = []  # fields set by environment variables (cannot be changed here)
 
 
 class DatabaseInfo(BaseModel):

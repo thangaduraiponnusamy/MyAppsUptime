@@ -173,6 +173,23 @@ def test_failed_logins_page_alerts_and_unlock(client, su, mails):
     assert rows[0]["action"] == "unlocked"
 
 
+def test_super_admin_sees_failed_sign_ins_of_all_tenants(client, su, root):
+    body = {"username": "rootseen", "password": "Root12345", "role": "member"}
+    assert client.post("/api/users", json=body, headers=su).status_code == 201
+    for _ in range(3):
+        client.post("/api/auth/login", json={"username": "rootseen", "password": "bad-bad-bad"})
+    client.post("/api/auth/login", json={"username": "nobody-root", "password": "x"})
+    data = client.get("/api/security/failed-logins", headers=root).json()
+    names = {e["username"]: e["tenant"] for e in data["events"]}
+    assert names["rootseen"] == MAIN and names["nobody-root"] == ""
+    assert any(a["username"] == "rootseen" and a["tenant"] == MAIN for a in data["locked"])
+    assert client.post("/api/security/accounts/unlock", json={"tenant": "nope", "username": "rootseen"},
+                       headers=root).status_code == 404
+    assert client.post("/api/security/accounts/unlock", json={"tenant": MAIN, "username": "rootseen"},
+                       headers=root).status_code == 200
+    assert client.post("/api/auth/login", json={"username": "rootseen", "password": "Root12345"}).status_code == 200
+
+
 def test_new_device_email_and_not_me_link(client, su, mails):
     body = {"username": "traveluser", "password": "Travel1234", "role": "member", "email": "t@example.com"}
     assert client.post("/api/users", json=body, headers=su).status_code == 201

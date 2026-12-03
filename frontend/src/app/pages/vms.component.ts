@@ -203,12 +203,14 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
             <small class="muted pick-hint">@if (pickedHost) { Off, because the monitor "{{ pickedHost.name }}" already checks it. }
               @else { 0 = off. You get an alert when it goes down or comes back. }</small>
 
+            @if (!onMaster()) {
             <div class="sep full"><span class="field-label">Sharing</span></div>
             <label class="full">Projects that can use this server
               <app-multi-select [options]="projectItems()" [picked]="serverProjects()" (pickedChange)="serverProjects.set($event)"
                 placeholder="None (admins only)" empty="No projects yet." />
               <small class="muted">Users with Automation can run jobs on it for these projects. They never see the password or key.</small>
             </label>
+            }
           }
           @if (failed() && notice()) { <p class="error full">{{ notice() }}</p> }
           <div class="row full">
@@ -268,6 +270,7 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
           <label>Name <input name="name" [(ngModel)]="j.name" maxlength="120" [placeholder]="j.kind === 'command' ? 'Nightly updates' : 'Nightly backup'"
               [class.bad]="bad(jErr, 'name')" (blur)="seen.add('name')" />
             @if (bad(jErr, 'name'); as e) { <small class="error">{{ e }}</small> }</label>
+          @if (!onMaster()) {
           <label>Project
             <select name="proj" [ngModel]="jobProject()" (ngModelChange)="jobProject.set($event); seen.add('proj')" [class.bad]="bad(jErr, 'proj')">
               @if (isAdmin()) { <option [ngValue]="null">None (admins only)</option> }
@@ -277,6 +280,7 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
             @if (bad(jErr, 'proj'); as e) { <small class="error">{{ e }}</small> }
             @else { <small class="muted">Project members with Automation see this job. Contributors can run and change it.</small> }
           </label>
+          }
           <div class="sep full"><span class="field-label">{{ j.kind === 'command' ? 'What to run' : 'What to copy' }}</span></div>
           @if (j.kind === 'command') {
             <label>Servers
@@ -423,7 +427,9 @@ export class VmsComponent implements OnDestroy {
   private confirm = inject(ConfirmService);
   private store = inject(MonitorStore);
   private auth = inject(AuthService);
-  isAdmin = this.auth.isAdmin;
+  // Tenant admins, and the super admin on master (his own servers and jobs, no projects there)
+  isAdmin = this.auth.canManage;
+  onMaster = this.auth.onMaster;
   readonly exactPath: IsActiveMatchOptions = { paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored' };
   tab = signal<'machines' | 'jobs'>('machines');
   machines = signal<Machine[]>([]);

@@ -812,7 +812,7 @@ def _get(db, model, obj_id: int):
 
 @machines_api.get("")
 def list_machines(me: Principal = Depends(require_admin)):
-    with _db(me.tenant) as db:
+    with _db(me.active) as db:
         return [machine_out(m) for m in db.scalars(select(Machine).order_by(Machine.name)).all()]
 
 
@@ -842,7 +842,7 @@ def _apply_machine(db, m: Machine, body: MachineIn) -> None:
 
 @machines_api.post("", status_code=status.HTTP_201_CREATED)
 def create_machine(body: MachineIn, me: Principal = Depends(require_admin)):
-    with _db(me.tenant) as db:
+    with _db(me.active) as db:
         m = Machine(host="", port=22, local=False)
         _apply_machine(db, m, body)
         db.add(m)
@@ -852,7 +852,7 @@ def create_machine(body: MachineIn, me: Principal = Depends(require_admin)):
 
 @machines_api.put("/{machine_id}")
 def update_machine(machine_id: int, body: MachineIn, me: Principal = Depends(require_admin)):
-    with _db(me.tenant) as db:
+    with _db(me.active) as db:
         m = _get(db, Machine, machine_id)
         _apply_machine(db, m, body)
         db.commit()
@@ -861,7 +861,7 @@ def update_machine(machine_id: int, body: MachineIn, me: Principal = Depends(req
 
 @machines_api.delete("/{machine_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_machine(machine_id: int, me: Principal = Depends(require_admin)):
-    with _db(me.tenant) as db:
+    with _db(me.active) as db:
         m = _get(db, Machine, machine_id)
         used = [j.name for j in db.scalars(select(VmJob)).all()
                 if machine_id in (j.machine_ids or []) or machine_id in (j.source_id, j.dest_id)]
@@ -874,14 +874,14 @@ def delete_machine(machine_id: int, me: Principal = Depends(require_admin)):
 @machines_api.post("/{machine_id}/test")
 def test_machine(machine_id: int, me: Principal = Depends(require_admin)):
     try:
-        return machine_out(check_machine(me.tenant, machine_id, trust_new=True))
+        return machine_out(check_machine(me.active, machine_id, trust_new=True))
     except VmError as exc:
         _bad(exc)
 
 
 @machines_api.post("/{machine_id}/forget-key")
 def forget_key(machine_id: int, me: Principal = Depends(require_admin)):
-    with _db(me.tenant) as db:
+    with _db(me.active) as db:
         m = _get(db, Machine, machine_id)
         m.host_key, m.status = "", "pending"
         db.commit()
@@ -911,7 +911,7 @@ def _check_job(db, body: JobIn, user: Principal) -> None:
 
 def _jobs_user(user: Principal = Depends(require_user)) -> Principal:
     if not user.is_admin:
-        with _db(user.tenant) as db:
+        with _db(user.active) as db:
             access.need(db, user, "automation")
     return user
 
@@ -931,7 +931,7 @@ def _job_for(db, user: Principal, job_id: int, change: bool = False) -> VmJob:
 
 @jobs_api.get("")
 def list_jobs(user: Principal = Depends(_jobs_user)):
-    with _db(user.tenant) as db:
+    with _db(user.active) as db:
         jobs = db.scalars(select(VmJob).order_by(VmJob.name)).all()
         if not user.is_admin:
             mine = access.member_projects(db, user) or set()
@@ -942,7 +942,7 @@ def list_jobs(user: Principal = Depends(_jobs_user)):
 @jobs_api.get("/servers")
 def list_servers(user: Principal = Depends(_jobs_user)):
     """Servers that jobs of the user's projects may use (names only)."""
-    with _db(user.tenant) as db:
+    with _db(user.active) as db:
         servers = db.scalars(select(Machine).order_by(Machine.name)).all()
         if not user.is_admin:
             mine = access.member_projects(db, user) or set()
@@ -952,7 +952,7 @@ def list_servers(user: Principal = Depends(_jobs_user)):
 
 @jobs_api.post("", status_code=status.HTTP_201_CREATED)
 def create_job(body: JobIn, user: Principal = Depends(_jobs_user)):
-    with _db(user.tenant) as db:
+    with _db(user.active) as db:
         _check_job(db, body, user)
         job = VmJob(**body.model_dump())
         db.add(job)
@@ -962,7 +962,7 @@ def create_job(body: JobIn, user: Principal = Depends(_jobs_user)):
 
 @jobs_api.put("/{job_id}")
 def update_job(job_id: int, body: JobIn, user: Principal = Depends(_jobs_user)):
-    with _db(user.tenant) as db:
+    with _db(user.active) as db:
         job = _job_for(db, user, job_id, change=True)
         _check_job(db, body, user)
         for k, v in body.model_dump().items():
@@ -973,9 +973,9 @@ def update_job(job_id: int, body: JobIn, user: Principal = Depends(_jobs_user)):
 
 @jobs_api.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_job(job_id: int, me: Principal = Depends(require_admin)):
-    if (me.tenant, job_id) in _running:
+    if (me.active, job_id) in _running:
         raise HTTPException(status.HTTP_409_CONFLICT, "Wait until the job has finished")
-    with _db(me.tenant) as db:
+    with _db(me.active) as db:
         job = _get(db, VmJob, job_id)
         db.execute(delete(VmJobRun).where(VmJobRun.job_id == job_id))
         db.delete(job)
@@ -984,17 +984,17 @@ def delete_job(job_id: int, me: Principal = Depends(require_admin)):
 
 @jobs_api.post("/{job_id}/run")
 def run_job(job_id: int, user: Principal = Depends(_jobs_user)):
-    with _db(user.tenant) as db:
+    with _db(user.active) as db:
         _job_for(db, user, job_id, change=True)
     try:
-        return run_out(start_job(user.tenant, job_id))
+        return run_out(start_job(user.active, job_id))
     except VmError as exc:
         _bad(exc, status.HTTP_409_CONFLICT)
 
 
 @jobs_api.get("/{job_id}/runs")
 def job_runs(job_id: int, user: Principal = Depends(_jobs_user)):
-    with _db(user.tenant) as db:
+    with _db(user.active) as db:
         _job_for(db, user, job_id)
         rows = db.scalars(select(VmJobRun).where(VmJobRun.job_id == job_id).order_by(VmJobRun.id.desc())).all()
         return [run_out(r) for r in rows]
@@ -1002,7 +1002,7 @@ def job_runs(job_id: int, user: Principal = Depends(_jobs_user)):
 
 @jobs_api.get("/{job_id}/runs/{run_id}")
 def job_run(job_id: int, run_id: int, user: Principal = Depends(_jobs_user)):
-    with _db(user.tenant) as db:
+    with _db(user.active) as db:
         _job_for(db, user, job_id)
         r = _get(db, VmJobRun, run_id)
         if r.job_id != job_id:

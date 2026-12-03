@@ -4,7 +4,7 @@ import { Subject, tap } from 'rxjs';
 import {
   AdminDefaults, AlertEvent, AuditEvent, AuditFilter, BlockedIp, Channel, DashboardData, DatabaseInfo, ExportData, FailedLogin, GeneralSettings, Heartbeat, Incident, LockedAccount, LoginEvent, Maintenance, Monitor, MonitorInput,
   Notice, Probe, Project, PublicStatus, SessionInfo, SmtpSettings, Stats, StatusPage, Summary, Tenant, TenantCreate, User, UserName,
-  Machine, VmJob, VmJobRun, FeatureSettings,
+  Machine, VmJob, VmJobRun, FeatureSettings, ServerSettings,
 } from './models';
 
 type Range = { hours?: number; start?: string; end?: string; project_id?: number[] };
@@ -99,8 +99,8 @@ export class ApiService {
   unblockIp(ip: string) {
     return this.http.post<void>(`${this.base}/security/ips/unblock`, { ip });
   }
-  unlockAccount(username: string) {
-    return this.http.post<void>(`${this.base}/security/accounts/unlock`, { username });
+  unlockAccount(tenant: string, username: string) {
+    return this.http.post<void>(`${this.base}/security/accounts/unlock`, { tenant, username });
   }
 
   tenants() { return this.http.get<Tenant[]>(`${this.base}/tenants`); }
@@ -135,6 +135,10 @@ export class ApiService {
   database() { return this.http.get<DatabaseInfo>(`${this.base}/settings/database`); }
   shrinkDatabase() { return this.http.post<DatabaseInfo>(`${this.base}/settings/database/shrink`, {}); }
   clearStats() { return this.http.post<DatabaseInfo>(`${this.base}/settings/database/clear-stats`, {}); }
+  /** Whole server, super admin only. */
+  server() { return this.http.get<ServerSettings>(`${this.base}/settings/server`); }
+  saveServer(body: ServerSettings) { return this.http.put<ServerSettings>(`${this.base}/settings/server`, body); }
+  backupNow() { return this.http.post<ServerSettings>(`${this.base}/settings/server/backup`, {}); }
 
   machines() { return this.http.get<Machine[]>(`${this.base}/machines`); }
   createMachine(body: Machine) { return this.http.post<Machine>(`${this.base}/machines`, body); }
