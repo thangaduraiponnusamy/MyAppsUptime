@@ -7,6 +7,7 @@ const KEY = 'session';
 const SSO_KEY = 'ssoSession';
 // Tenant the super admin has opened (sent as X-Tenant)
 const OPEN_KEY = 'openTenant';
+export const HIDDEN_NOTICES_KEY = 'hiddenNotices';
 // Status map style; cleared on sign-out so each sign-in starts with the default
 export const MAP_STYLE_KEY = 'mapStyle';
 
@@ -64,6 +65,7 @@ export class AuthService {
       tap(({ token, ...me }) => {
         localStorage.setItem(KEY, token);
         localStorage.removeItem(OPEN_KEY);
+        sessionStorage.removeItem(HIDDEN_NOTICES_KEY);
         this.user.set(me);
         this.signIns.update((n) => n + 1);
       }),
@@ -155,6 +157,7 @@ export class AuthService {
     localStorage.removeItem(OPEN_KEY);
     localStorage.removeItem('tenant'); // tenant switch of older versions
     localStorage.removeItem(MAP_STYLE_KEY);
+    sessionStorage.removeItem(HIDDEN_NOTICES_KEY);
     this.user.set(null);
   }
 }

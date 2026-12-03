@@ -3,15 +3,14 @@ import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { IsActiveMatchOptions, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { EMPTY, catchError, filter, merge, switchMap, timer } from 'rxjs';
 import { ApiService } from './core/api.service';
-import { AuthService } from './core/auth.service';
+import { AuthService, HIDDEN_NOTICES_KEY as HIDDEN_KEY } from './core/auth.service';
 import { FeatureKey, Notice, ROLE_LABEL } from './core/models';
 import { MonitorStore } from './core/monitor-store.service';
 import { ThemeService } from './core/theme.service';
 import { IconComponent } from './shared/icon.component';
 import { LogoComponent } from './shared/logo.component';
 
-// Info and warning notices can be hidden until the browser tab closes; critical ones stay
-const HIDDEN_KEY = 'hiddenNotices';
+// Info and warning notices can be hidden until sign-out; critical ones stay
 
 @Component({
   selector: 'app-shell',

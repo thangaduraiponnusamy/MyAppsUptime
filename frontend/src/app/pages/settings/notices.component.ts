@@ -23,7 +23,7 @@ function toInput(iso: string | null): string {
   template: `
     <h2 class="s-title">Platform notices</h2>
     <p class="muted">A notice shows in the top bar of every tenant, for example planned downtime.
-      Users can hide Info and Warning notices; Critical ones always stay.</p>
+      Users can hide Info and Warning notices until they sign out; Critical ones always stay.</p>
 
     <section class="s-section">
       <div class="s-head">
