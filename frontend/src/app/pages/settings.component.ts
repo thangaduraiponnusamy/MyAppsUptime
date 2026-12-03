@@ -6,9 +6,9 @@ import { IconComponent } from '../shared/icon.component';
 // who: admin = admins of the tenant, manage = admins and the super admin on master,
 // project = admins and project admins, super = the super admin on master, any = everyone
 export const SETTINGS_SECTIONS: { path: string; label: string; icon: string; who: 'admin' | 'manage' | 'project' | 'super' | 'any' }[] = [
+  { path: 'general', label: 'General', icon: 'sliders', who: 'any' },
   { path: 'tenants', label: 'Tenants', icon: 'globe', who: 'super' },
   { path: 'notices', label: 'Platform notices', icon: 'bell', who: 'super' },
-  { path: 'general', label: 'General', icon: 'sliders', who: 'any' },
   { path: 'notifications', label: 'Notifications', icon: 'bell', who: 'manage' },
   { path: 'projects', label: 'Projects', icon: 'folder', who: 'project' },
   { path: 'users', label: 'Users', icon: 'users', who: 'admin' },
