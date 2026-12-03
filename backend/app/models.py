@@ -282,6 +282,64 @@ class AppSetting(Base):
     value: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class Machine(Base):
+    """A server reached over SSH (or this server itself when local); admin database only."""
+    __tablename__ = "machines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    local: Mapped[bool] = mapped_column(default=False)
+    host: Mapped[str] = mapped_column(String(253), default="")
+    port: Mapped[int] = mapped_column(default=22)
+    username: Mapped[str] = mapped_column(String(64), default="")
+    auth: Mapped[str] = mapped_column(String(10), default="password")  # password | key
+    password: Mapped[str] = mapped_column(EncryptedText, default="")
+    private_key: Mapped[str] = mapped_column(EncryptedText, default="")
+    key_passphrase: Mapped[str] = mapped_column(EncryptedText, default="")
+    host_key: Mapped[str] = mapped_column(Text, default="")
+    check_minutes: Mapped[int] = mapped_column(default=5)  # 0 = no reachability check
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # up | down | pending
+    last_checked: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_message: Mapped[str] = mapped_column(String(300), default="")
+
+
+class VmJob(Base):
+    """Command or backup job run on machines; admin database only."""
+    __tablename__ = "vm_jobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(10), default="command")  # command | backup
+    enabled: Mapped[bool] = mapped_column(default=True)
+    schedule: Mapped[str] = mapped_column(String(100), default="")  # cron; empty = manual only
+    timeout_sec: Mapped[int] = mapped_column(default=600)
+    alert: Mapped[bool] = mapped_column(default=True)
+    machine_ids: Mapped[list] = mapped_column(JSON, default=list)  # command: run on these
+    steps: Mapped[list] = mapped_column(JSON, default=list)  # command: shell lines, stop at first failure
+    source_id: Mapped[int | None]  # backup: copy from
+    source: Mapped[str] = mapped_column(String(10), default="paths")  # paths | app (MyAppsUptime backup)
+    paths: Mapped[list] = mapped_column(JSON, default=list)
+    dest_id: Mapped[int | None]
+    dest_dir: Mapped[str] = mapped_column(String(200), default="backups")
+    keep: Mapped[int] = mapped_column(default=14)
+    archive: Mapped[str] = mapped_column(String(10), default="tar.gz")  # tar.gz | tar | zip
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # ok | failed | running | pending
+    last_run: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VmJobRun(Base):
+    __tablename__ = "vm_job_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("vm_jobs.id", ondelete="CASCADE"), index=True)
+    trigger: Mapped[str] = mapped_column(String(10), default="manual")  # manual | schedule
+    status: Mapped[str] = mapped_column(String(12), default="running")  # running | ok | failed
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    summary: Mapped[str] = mapped_column(String(300), default="")
+    output: Mapped[str] = mapped_column(Text, default="")
+
+
 class Tenant(Base):
     """Tenant registry; only used in the default (admin) database."""
     __tablename__ = "tenants"

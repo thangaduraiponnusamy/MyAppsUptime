@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import {
   AdminDefaults, AlertEvent, Auth0Settings, AuditEvent, AuditFilter, BlockedIp, Channel, DashboardData, DatabaseInfo, ExportData, FailedLogin, GeneralSettings, Heartbeat, Incident, LockedAccount, LoginEvent, Maintenance, Monitor, MonitorInput,
   Probe, Project, PublicStatus, ServerSettings, SessionInfo, SmtpSettings, Stats, StatusPage, Summary, Tenant, TenantCreate, User,
+  Machine, VmJob, VmJobRun,
 } from './models';
 
 type Range = { hours?: number; start?: string; end?: string; project_id?: number[] };
@@ -126,6 +127,20 @@ export class ApiService {
   server() { return this.http.get<ServerSettings>(`${this.base}/settings/server`); }
   saveServer(body: ServerSettings) { return this.http.put<ServerSettings>(`${this.base}/settings/server`, body); }
   backupNow() { return this.http.post<ServerSettings>(`${this.base}/settings/server/backup`, {}); }
+
+  machines() { return this.http.get<Machine[]>(`${this.base}/machines`); }
+  createMachine(body: Machine) { return this.http.post<Machine>(`${this.base}/machines`, body); }
+  updateMachine(id: number, body: Machine) { return this.http.put<Machine>(`${this.base}/machines/${id}`, body); }
+  deleteMachine(id: number) { return this.http.delete<void>(`${this.base}/machines/${id}`); }
+  testMachine(id: number) { return this.http.post<Machine>(`${this.base}/machines/${id}/test`, {}); }
+  forgetMachineKey(id: number) { return this.http.post<Machine>(`${this.base}/machines/${id}/forget-key`, {}); }
+  vmJobs() { return this.http.get<VmJob[]>(`${this.base}/vm-jobs`); }
+  createVmJob(body: VmJob) { return this.http.post<VmJob>(`${this.base}/vm-jobs`, body); }
+  updateVmJob(id: number, body: VmJob) { return this.http.put<VmJob>(`${this.base}/vm-jobs/${id}`, body); }
+  deleteVmJob(id: number) { return this.http.delete<void>(`${this.base}/vm-jobs/${id}`); }
+  runVmJob(id: number) { return this.http.post<VmJobRun>(`${this.base}/vm-jobs/${id}/run`, {}); }
+  vmJobRuns(id: number) { return this.http.get<VmJobRun[]>(`${this.base}/vm-jobs/${id}/runs`); }
+  vmJobRun(id: number, runId: number) { return this.http.get<VmJobRun>(`${this.base}/vm-jobs/${id}/runs/${runId}`); }
 
   maintenance() { return this.http.get<Maintenance[]>(`${this.base}/maintenance`); }
   createMaintenance(body: Maintenance) { return this.http.post<Maintenance>(`${this.base}/maintenance`, body); }

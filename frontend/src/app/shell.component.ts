@@ -50,7 +50,8 @@ import { LogoComponent } from './shared/logo.component';
         }
         <div class="nav-caption">Monitoring</div>
         @for (item of nav; track item.path) {
-          @if (!item.admin || auth.isAdmin()) {
+          @if (item.caption) { <div class="nav-caption">{{ item.caption }}</div> }
+          @if ((!item.admin || auth.isAdmin()) && (!item.super || auth.isSuper())) {
           <a class="nav-link" [routerLink]="item.path" routerLinkActive="active" [title]="item.label"
              [routerLinkActiveOptions]="item.path === '/' ? homeMatch : subMatch">
             <app-icon [name]="item.icon" /> <span class="label">{{ item.label }}</span>
@@ -114,12 +115,13 @@ export class ShellComponent {
   readonly homeMatch: IsActiveMatchOptions = { paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored' };
   readonly subMatch: IsActiveMatchOptions = { paths: 'subset', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored' };
 
-  readonly nav: { path: string; label: string; icon: string; admin?: boolean }[] = [
+  readonly nav: { path: string; label: string; icon: string; admin?: boolean; super?: boolean; caption?: string }[] = [
     { path: '/', label: 'Dashboard', icon: 'grid' },
     { path: '/activity', label: 'Alerts', icon: 'history' },
     { path: '/incidents', label: 'Incidents', icon: 'alert' },
     { path: '/maintenance', label: 'Maintenance', icon: 'wrench', admin: true },
     { path: '/status-pages', label: 'Status pages', icon: 'globe', admin: true },
+    { path: '/automation', label: 'Automation', icon: 'server', admin: true, super: true, caption: 'Manage' },
     { path: '/settings', label: 'Settings', icon: 'cog' },
   ];
 

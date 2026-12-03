@@ -8,7 +8,7 @@ import httpx
 
 from sqlalchemy import delete, select
 
-from . import actions, backup, expiry, notifier, otel, tenancy
+from . import actions, backup, expiry, notifier, otel, tenancy, vms
 from .checks import CheckResult, TargetPolicy, run_check
 from .config import get_setting, retention_days
 from .models import (AlertEvent, AuditEvent, Heartbeat, Incident, IncidentAck, LoginEvent, MaintenanceWindow, Monitor,
@@ -318,6 +318,7 @@ class Scheduler:
         self._last_jobs = utcnow() - timedelta(days=1)
         self._jobs: asyncio.Task | None = None
         self._probes: asyncio.Task | None = None
+        self._vms: asyncio.Task | None = None
 
     async def start(self) -> None:
         self._task = asyncio.create_task(self._loop())
@@ -332,6 +333,7 @@ class Scheduler:
                 self._dispatch()
                 self._prune()
                 self._start_jobs()
+                self._start_vms()
                 self._watch_probes()
             except Exception:
                 log.exception("Scheduler tick failed")
@@ -356,6 +358,11 @@ class Scheduler:
             return
         self._last_jobs = now
         self._jobs = asyncio.create_task(self.run_jobs())
+
+    def _start_vms(self) -> None:
+        if self._vms and not self._vms.done():
+            return
+        self._vms = asyncio.create_task(asyncio.to_thread(vms.tick))
 
     async def run_jobs(self) -> None:
         try:

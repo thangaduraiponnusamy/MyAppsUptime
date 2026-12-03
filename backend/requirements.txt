@@ -7,4 +7,5 @@ pydantic==2.10.2
 cryptography==50.0.2
 tzdata==2025.2
 pywebpush==2.5.0
+paramiko==3.5.1
 sqlcipher3-binary==0.6.0; sys_platform == "linux" and platform_machine == "x86_64"

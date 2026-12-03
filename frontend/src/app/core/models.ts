@@ -311,6 +311,62 @@ export interface ServerSettings {
   backups?: { name: string; size_kb: number }[];
 }
 
+export interface Machine {
+  id?: number;
+  name: string;
+  local: boolean;
+  host: string;
+  port: number;
+  username: string;
+  auth: 'password' | 'key';
+  password?: string;
+  private_key?: string;
+  key_passphrase?: string;
+  check_minutes: number;
+  status?: 'up' | 'down' | 'pending';
+  last_checked?: string | null;
+  last_message?: string;
+  host_key?: string;
+  password_set?: boolean;
+  private_key_set?: boolean;
+  key_passphrase_set?: boolean;
+}
+
+export interface VmJobRun {
+  id: number;
+  job_id: number;
+  trigger: 'manual' | 'schedule';
+  status: 'running' | 'ok' | 'failed';
+  started_at: string;
+  finished_at: string | null;
+  summary: string;
+  output?: string;
+}
+
+export interface VmJob {
+  id?: number;
+  name: string;
+  kind: 'command' | 'backup';
+  enabled: boolean;
+  schedule: string;
+  timeout_sec: number;
+  alert: boolean;
+  machine_ids: number[];
+  steps: string[];
+  source: 'paths' | 'app';
+  source_id: number | null;
+  paths: string[];
+  dest_id: number | null;
+  dest_dir: string;
+  keep: number;
+  archive: 'tar.gz' | 'tar' | 'zip' | 'folder';
+  status?: 'ok' | 'failed' | 'running' | 'pending';
+  last_run?: string | null;
+  next_run?: string | null;
+  running?: boolean;
+  last?: VmJobRun | null;
+}
+
 export interface DatabaseInfo {
   size_kb: number;
   heartbeats: number;

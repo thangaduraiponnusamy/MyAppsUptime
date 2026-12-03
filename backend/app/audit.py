@@ -10,21 +10,23 @@ from sqlalchemy import func, select
 from . import tenancy
 from .auth import _resolve, client_ip
 from .config import DEFAULTS, get_setting
-from .models import (AuditEvent, Incident, MaintenanceWindow, Monitor, NotificationChannel, Probe, Project, StatusPage,
-                     User)
+from .models import (AuditEvent, Incident, Machine, MaintenanceWindow, Monitor, NotificationChannel, Probe, Project,
+                     StatusPage, User, VmJob)
 
 # Sign-in and sessions are recorded by their endpoints; check-now and probe syncs are not changes
 SKIP = re.compile(r"^/api/(auth/(login|logout|forgot|reset|sessions)|monitors/\d+/check|probe/)")
 # Values of these fields are never stored
-SECRET = re.compile(r"pass|token|secret|api_?key|hash|^url$|webhook|auth|cookie|signature", re.I)
+SECRET = re.compile(r"pass|token|secret|api_?key|private_?key|hash|^url$|webhook|auth|cookie|signature", re.I)
 KINDS = {
     "monitors": ("monitor", Monitor, "name"), "users": ("user", User, "username"),
     "projects": ("project", Project, "name"), "notifications": ("channel", NotificationChannel, "name"),
     "maintenance": ("maintenance", MaintenanceWindow, "title"), "status-pages": ("status page", StatusPage, "title"),
     "probes": ("private location", Probe, "name"), "incidents": ("incident", Incident, None),
+    "machines": ("machine", Machine, "name"), "vm-jobs": ("job", VmJob, "name"),
 }
 VERBS = {"pause": "paused", "resume": "resumed", "ack": "acknowledged", "snooze": "snoozed", "test": "sent test", "token": "new token",
-         "reset-admin": "reset admin", "unlock": "unlocked", "shrink": "shrank", "clear-stats": "cleared stats", "backup": "backed up"}
+         "reset-admin": "reset admin", "unlock": "unlocked", "shrink": "shrank", "clear-stats": "cleared stats", "backup": "backed up",
+         "run": "ran", "forget-key": "forgot server key"}
 METHODS = {"POST": "created", "PUT": "updated", "DELETE": "deleted"}
 
 

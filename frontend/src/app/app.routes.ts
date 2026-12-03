@@ -23,6 +23,7 @@ import { AboutSettingsComponent } from './pages/settings/about.component';
 import { TenantSettingsComponent } from './pages/settings/tenants.component';
 import { LocationSettingsComponent } from './pages/settings/locations.component';
 import { SignInSettingsComponent } from './pages/settings/sign-in.component';
+import { VmsComponent } from './pages/vms.component';
 
 export const routes: Routes = [
   { path: 'status/:slug', component: PublicStatusComponent },
@@ -43,6 +44,8 @@ export const routes: Routes = [
       { path: 'maintenance', component: MaintenanceComponent, canActivate: [adminGuard], title: 'Maintenance - MyAppsUptime' },
       { path: 'notifications', redirectTo: 'settings/notifications' },
       { path: 'status-pages', component: StatusPagesComponent, canActivate: [adminGuard], title: 'Status pages - MyAppsUptime' },
+  { path: 'automation', component: VmsComponent, canActivate: [superGuard], data: { tab: 'machines' }, title: 'Servers - MyAppsUptime' },
+  { path: 'automation/jobs', component: VmsComponent, canActivate: [superGuard], data: { tab: 'jobs' }, title: 'Jobs - MyAppsUptime' },
       {
         path: 'settings',
         component: SettingsComponent,
