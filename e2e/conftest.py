@@ -59,8 +59,8 @@ def server():
         proc.kill()
         pytest.fail("Server did not start")
     # The super admin creates the tenant "main"; its sign-in user "main" is an admin
-    root = call(base, "POST", "/api/auth/login", {"username": "admin2", "password": "admin"})["token"]
-    call(base, "POST", "/api/auth/password", {"current": "admin", "new": PASSWORD}, root)
+    root = call(base, "POST", "/api/auth/login", {"username": "admin2", "password": "password"})["token"]
+    call(base, "POST", "/api/auth/password", {"current": "password", "new": PASSWORD}, root)
     root = call(base, "POST", "/api/auth/login", {"username": "admin2", "password": PASSWORD})["token"]
     DATA["root"] = root
     call(base, "POST", "/api/tenants", {"slug": "main", "name": "Main", "admin_password": "Temp12345"}, root)

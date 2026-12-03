@@ -30,7 +30,7 @@ volumes:
   myappsuptime-data:
 ```
 
-Open http://localhost:8000 and sign in with `admin` / `admin`. You must change the password right away.
+Open http://localhost:8000 and sign in with `admin2` / `password`. You must change the password right away.
 
 To encrypt the database with a password, see [9. Security](#9-security).
 
@@ -395,7 +395,7 @@ Without `DB_PASSWORD` the database file is not encrypted. Also protect it with:
 
 Other tips:
 
-- Change the `admin` / `admin` password at first sign-in.
+- Change the `admin2` / `password` password at first sign-in.
 - Run behind HTTPS (reverse proxy such as nginx, Traefik or Caddy).
 - **Export JSON** contains webhook URLs in plain text. Keep the file safe.
 - `API_TOKEN` is for scripts only: `Authorization: Bearer <token>`. It acts as admin.

@@ -71,7 +71,7 @@ Data is stored in the `myappsuptime-data` Docker volume.
 
 ## First sign-in
 
-- User name `admin2`, password `admin` (the super admin). You must change the password right away.
+- User name `admin2`, password `password` (the super admin). You must change the password right away.
 - Add a tenant in **Settings > Tenants**. Then sign in with the tenant's sign-in user (same name as the tenant ID) and set up the tenant in **Settings**.
 
 | Settings page | What you set |

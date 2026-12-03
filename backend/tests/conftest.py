@@ -31,8 +31,8 @@ def client():
     with tenancy.session_for(tenancy.DEFAULT) as db:
         ensure_default_admin(db)
     c = TestClient(app)
-    root = c.post("/api/auth/login", json={"username": "admin2", "password": "admin"}).json()["token"]
-    c.post("/api/auth/password", json={"current": "admin", "new": PASSWORD}, headers=auth(root))
+    root = c.post("/api/auth/login", json={"username": "admin2", "password": "password"}).json()["token"]
+    c.post("/api/auth/password", json={"current": "password", "new": PASSWORD}, headers=auth(root))
     body = {"slug": MAIN, "name": "Main", "admin_password": "Temp12345"}
     assert c.post("/api/tenants", json=body, headers=auth(root)).status_code == 201
     token = c.post("/api/auth/login", json={"username": MAIN, "password": "Temp12345"}).json()["token"]

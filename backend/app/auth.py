@@ -298,12 +298,12 @@ def visible_monitor_ids(db: Session, user: Principal) -> set[int] | None:
 
 
 def ensure_default_admin(db: Session) -> None:
-    """The master tenant always has a super admin (admin2 / admin on a fresh install)."""
+    """The master tenant always has a super admin (admin2 / password on a fresh install)."""
     if db.scalar(select(User.id).limit(1)) is None:
         db.add(User(username=SUPER_NAME, name="Super Admin", role="superadmin",
-                    password_hash=hash_password("admin"), must_change_password=True))
+                    password_hash=hash_password("password"), must_change_password=True))
         db.commit()
-        log.warning("Created default user %s / admin - change the password at first sign-in", SUPER_NAME)
+        log.warning("Created default user %s / password - change the password at first sign-in", SUPER_NAME)
         return
     if db.scalar(select(User.id).where(User.role == "superadmin").limit(1)) is None:
         first = db.scalar(select(User).where(User.role == "admin").order_by(User.id).limit(1))
