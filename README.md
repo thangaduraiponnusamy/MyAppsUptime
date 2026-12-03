@@ -22,6 +22,10 @@ Python (FastAPI) backend + Angular frontend, shipped as **one Docker image**.
 |---|
 | ![Settings > Sign-in (Auth0)](preview/ui-sign-in.png) |
 
+| Tenants (super admin) | Super admin inside a tenant |
+|---|---|
+| ![Settings > Tenants](preview/ui-tenants.png) | ![Tenant opened by the super admin](preview/ui-tenant-open.png) |
+
 ## Why MyAppsUptime (vs Uptime Kuma)
 
 | Feature | Uptime Kuma | MyAppsUptime |
