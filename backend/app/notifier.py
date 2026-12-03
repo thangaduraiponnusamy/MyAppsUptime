@@ -222,11 +222,16 @@ def build_email(alert: Alert, sender: str, recipients: list[str]) -> EmailMessag
         f'<td style="padding:6px 0;color:#0f172a">{escape(v)}</td></tr>'
         for k, v in alert.facts()
     )
+    # Outlook for Windows ignores padding/margin on links: each button is its own small table, floated left
     buttons = "".join(
-        f'<a href="{escape(u)}" style="display:inline-block;margin:0 8px 8px 0;padding:9px 16px;border-radius:6px;'
-        f'text-decoration:none;font-weight:600;{"background:#007993;color:#ffffff" if i == 0 else "border:1px solid #cbd5e1;color:#0f172a"}">'
-        f'{escape(t)}</a>'
+        f'<table role="presentation" align="left" cellpadding="0" cellspacing="0" border="0"><tr>'
+        f'<td style="padding:0 8px 8px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
+        f'<td bgcolor="{bg}" style="background:{bg};border:1px solid {line};border-radius:6px;padding:9px 16px;'
+        f'font-family:Segoe UI,Arial,sans-serif;font-size:14px;white-space:nowrap">'
+        f'<a href="{escape(u)}" style="color:{fg};text-decoration:none;font-weight:600">'
+        f'<span style="color:{fg}">{escape(t)}</span></a></td></tr></table></td></tr></table>'
         for i, (t, u) in enumerate(alert.buttons())
+        for bg, line, fg in [("#007993", "#007993", "#ffffff") if i == 0 else ("#ffffff", "#cbd5e1", "#0f172a")]
     )
     footer = (f'Sent by MyAppsUptime on <a href="{escape(alert.app_url)}" style="color:#64748b">{escape(alert.server)}</a>'
               if alert.app_url else "Sent by MyAppsUptime")
