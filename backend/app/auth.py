@@ -62,7 +62,11 @@ MEMBER_WRITES = re.compile(r"^/api/(incidents/\d+/ack|monitors/\d+/(check|snooze
 SHARED_WRITES = re.compile(r"^(POST /api/monitors|PUT /api/monitors/\d+|POST /api/monitors/\d+/(pause|resume)"
                            r"|POST /api/maintenance|DELETE /api/maintenance/\d+"
                            r"|POST /api/status-pages|(PUT|DELETE) /api/status-pages/\d+"
+                           r"|PUT /api/projects/\d+"
                            r"|POST /api/vm-jobs|PUT /api/vm-jobs/\d+|POST /api/vm-jobs/\d+/run)$")
+# The super admin only manages tenants and platform notices, unless he opened a tenant
+SUPER_PATHS = re.compile(r"^/api/(tenants|platform)(/|$)")
+SUPER_NAME = "admin2"
 
 
 @dataclass
@@ -72,7 +76,7 @@ class Principal:
     role: str
     must_change_password: bool = False
     tenant: str = tenancy.DEFAULT  # where the account lives
-    active: str = tenancy.DEFAULT  # tenant being worked on (a super admin can switch)
+    active: str = tenancy.DEFAULT  # tenant being worked on (the super admin can open other tenants)
     session: str = ""  # token hash of the current session
 
     @property
@@ -82,6 +86,10 @@ class Principal:
     @property
     def is_super(self) -> bool:
         return self.role == "superadmin" and self.tenant == tenancy.DEFAULT
+
+    @property
+    def visiting(self) -> bool:
+        return self.tenant != self.active
 
     def is_self(self, user_id: int) -> bool:
         return self.tenant == self.active and self.id == user_id
@@ -205,7 +213,7 @@ def _resolve(request: Request) -> Principal | None:
     if token and API_TOKEN and secrets.compare_digest(token, API_TOKEN):
         principal = Principal(id=0, username="api-token", role="admin")
     elif token:
-        slug = token_tenant(token)
+        slug = tenancy.canonical(token_tenant(token))
         if tenancy.is_active(slug):
             with tenancy.session_for(slug) as db:
                 row = db.execute(
@@ -221,11 +229,18 @@ def _resolve(request: Request) -> Principal | None:
                         row.AuthToken.last_used_at = utcnow()
                         db.commit()
     if principal and principal.is_super:
-        wanted = request.headers.get("x-tenant")
-        if wanted and tenancy.exists(wanted):
+        wanted = tenancy.canonical((request.headers.get("x-tenant") or "").strip().lower())
+        if wanted and wanted != tenancy.DEFAULT and tenancy.is_active(wanted) and can_open_tenants():
             principal.active = wanted
     request.state.principal = principal
     return principal
+
+
+def can_open_tenants() -> bool:
+    """Platform switch: may the super admin work inside tenants (set on the Tenants page)."""
+    from .config import get_setting
+    with tenancy.session_for(tenancy.DEFAULT) as db:
+        return bool(get_setting(db, "platform")["open_tenants"])
 
 
 def get_db(request: Request):
@@ -249,6 +264,8 @@ def require_user(request: Request, user: Principal = Depends(current_user)) -> P
     if user.must_change_password:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Password change required")
     path = request.url.path
+    if user.is_super and not user.visiting and not SUPER_PATHS.match(path):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "The super admin only manages tenants")
     if (request.method != "GET" and not user.is_admin and not MEMBER_WRITES.match(path)
             and not SHARED_WRITES.match(f"{request.method} {path}")):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can change this")
@@ -281,12 +298,12 @@ def visible_monitor_ids(db: Session, user: Principal) -> set[int] | None:
 
 
 def ensure_default_admin(db: Session) -> None:
-    """The default tenant always has a super admin (admin / admin on a fresh install)."""
+    """The master tenant always has a super admin (admin2 / admin on a fresh install)."""
     if db.scalar(select(User.id).limit(1)) is None:
-        db.add(User(username="admin", name="Super Admin", role="superadmin",
+        db.add(User(username=SUPER_NAME, name="Super Admin", role="superadmin",
                     password_hash=hash_password("admin"), must_change_password=True))
         db.commit()
-        log.warning("Created default user admin / admin - change the password at first sign-in")
+        log.warning("Created default user %s / admin - change the password at first sign-in", SUPER_NAME)
         return
     if db.scalar(select(User.id).where(User.role == "superadmin").limit(1)) is None:
         first = db.scalar(select(User).where(User.role == "admin").order_by(User.id).limit(1))

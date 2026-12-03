@@ -5,6 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import httpx
+from conftest import MAIN
 
 from app import checks, notifier, scheduler, tenancy
 from app.main import app
@@ -33,7 +34,7 @@ def sync(client, token, results=()):
 
 def test_probe_sync_and_results(client, su):
     p = make_probe(client, su, "home-a")
-    assert p["token"].startswith(f"{tenancy.DEFAULT}.") and not p["online"]
+    assert p["token"].startswith(f"{MAIN}.") and not p["online"]
     assert client.post("/api/probes", json={"name": "home-a"}, headers=su).status_code == 409
     mine = make_monitor(client, su, name="nas", type="tcp", target="192.168.1.10", port=445, probe_id=p["id"])
     other = make_monitor(client, su, name="other", type="tcp", target="203.0.113.1", port=22)
@@ -91,19 +92,19 @@ def test_probe_offline_alert_once(client, su, monkeypatch):
     m = make_monitor(client, su, name="router", type="ping", target="192.168.1.1", probe_id=p["id"])
     sync(client, p["token"], [{"monitor_id": m["id"], "status": "up", "latency_ms": 1}])
 
-    with tenancy.session_for(tenancy.DEFAULT) as db:
+    with tenancy.session_for(MAIN) as db:
         row = db.get(Probe, p["id"])
         row.last_seen_at, row.online_since = utcnow() - timedelta(minutes=5), utcnow() - timedelta(hours=1)
         db.commit()
-    asyncio.run(scheduler.check_probes(tenancy.DEFAULT))
-    asyncio.run(scheduler.check_probes(tenancy.DEFAULT))
+    asyncio.run(scheduler.check_probes(MAIN))
+    asyncio.run(scheduler.check_probes(MAIN))
     assert [(a.monitor, a.status) for a in sent] == [("Private location home-b", "down")]
     got = client.get(f"/api/monitors/{m['id']}", headers=su).json()
     assert got["status"] == "pending" and "offline" in got["last_message"]
 
     sync(client, p["token"], [{"monitor_id": m["id"], "status": "up", "latency_ms": 1}])
     assert [(a.monitor, a.status) for a in sent][-1] == ("Private location home-b", "up")
-    with tenancy.session_for(tenancy.DEFAULT) as db:
+    with tenancy.session_for(MAIN) as db:
         # Back online after the gap: the online timer restarts
         assert utcnow() - aware(db.get(Probe, p["id"]).online_since) < timedelta(minutes=1)
     assert client.get(f"/api/monitors/{m['id']}", headers=su).json()["status"] == "up"

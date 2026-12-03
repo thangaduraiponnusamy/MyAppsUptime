@@ -3,19 +3,21 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { IconComponent } from '../shared/icon.component';
 
-export const SETTINGS_SECTIONS = [
-  { path: 'general', label: 'General', icon: 'sliders', admin: false },
-  { path: 'notifications', label: 'Notifications', icon: 'bell', admin: true },
-  { path: 'projects', label: 'Projects', icon: 'folder', admin: true },
-  { path: 'users', label: 'Users', icon: 'users', admin: true },
-  { path: 'features', label: 'Features', icon: 'check-circle', admin: true },
-  { path: 'tenants', label: 'Tenants', icon: 'globe', admin: true, super: true },
-  { path: 'locations', label: 'Private locations', icon: 'network', admin: true },
-  { path: 'security', label: 'Security', icon: 'shield', admin: false },
-  { path: 'sign-in', label: 'Sign-in (Auth0)', icon: 'lock', admin: true, super: true },
-  { path: 'audit', label: 'Audit log', icon: 'history', admin: true },
-  { path: 'backup', label: 'Backup', icon: 'database', admin: true },
-  { path: 'about', label: 'About', icon: 'info', admin: false },
+// who: all = everyone in a tenant, admin = admins of the tenant, project = admins and project admins,
+// super = the super admin on master, any = everyone
+export const SETTINGS_SECTIONS: { path: string; label: string; icon: string; who: 'all' | 'admin' | 'project' | 'super' | 'any' }[] = [
+  { path: 'tenants', label: 'Tenants', icon: 'globe', who: 'super' },
+  { path: 'notices', label: 'Platform notices', icon: 'bell', who: 'super' },
+  { path: 'general', label: 'General', icon: 'sliders', who: 'all' },
+  { path: 'notifications', label: 'Notifications', icon: 'bell', who: 'admin' },
+  { path: 'projects', label: 'Projects', icon: 'folder', who: 'project' },
+  { path: 'users', label: 'Users', icon: 'users', who: 'admin' },
+  { path: 'features', label: 'Features', icon: 'check-circle', who: 'admin' },
+  { path: 'locations', label: 'Private locations', icon: 'network', who: 'admin' },
+  { path: 'security', label: 'Security', icon: 'shield', who: 'any' },
+  { path: 'audit', label: 'Audit log', icon: 'history', who: 'admin' },
+  { path: 'backup', label: 'Backup', icon: 'database', who: 'admin' },
+  { path: 'about', label: 'About', icon: 'info', who: 'any' },
 ];
 
 @Component({
@@ -36,8 +38,12 @@ export const SETTINGS_SECTIONS = [
 })
 export class SettingsComponent {
   private auth = inject(AuthService);
-  sections = computed(() => SETTINGS_SECTIONS.filter((s) =>
-    ('super' in s ? this.auth.isSuper() : true) && (!s.admin || this.auth.isAdmin())));
+  sections = computed(() => {
+    const a = this.auth;
+    const can = { any: true, super: a.onMaster(), all: !a.onMaster(), admin: a.isAdmin(),
+                  project: a.isAdmin() || a.adminProjects().length > 0 };
+    return SETTINGS_SECTIONS.filter((s) => can[s.who]);
+  });
   private host = inject(ElementRef<HTMLElement>);
 
   // On phones the tabs scroll sideways; bring the open one into view

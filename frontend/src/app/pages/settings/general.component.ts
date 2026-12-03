@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { ApiService, errorText } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
 import { ConfirmService } from '../../core/confirm.service';
-import { AdminDefaults, DatabaseInfo, GeneralSettings, ServerSettings } from '../../core/models';
+import { AdminDefaults, DatabaseInfo, GeneralSettings } from '../../core/models';
 import { LIMITS, PrefsService } from '../../core/prefs.service';
 
 // Browsers still use some old zone names; show the current ones
@@ -31,9 +31,9 @@ const modernZone = (z: string) => RENAMED[z] ?? z;
           <small class="muted">5 to 3600. Default 5.</small>
         </label>
         <label>App address
-          <input [(ngModel)]="form.app_url" [placeholder]="defaults()?.app_url ? 'admin2 default: ' + defaults()!.app_url : 'https://uptime.example.com'" [disabled]="!auth.isAdmin()" />
+          <input [(ngModel)]="form.app_url" [placeholder]="defaults()?.app_url ? 'Platform default: ' + defaults()!.app_url : 'https://uptime.example.com'" [disabled]="!auth.isAdmin()" />
           <small class="muted">Used for links and buttons in alerts and password reset emails.
-            @if (defaults()?.app_url) { Leave empty to use the admin's. }
+            @if (defaults()?.app_url) { Leave empty to use the platform default. }
             @if (auth.isAdmin() && form.app_url !== origin) {
               <a href="" (click)="$event.preventDefault(); form.app_url = origin">Use {{ origin }}</a>
             }
@@ -41,12 +41,12 @@ const modernZone = (z: string) => RENAMED[z] ?? z;
         </label>
         <label>Time zone for alerts
           <input list="tz-list" [(ngModel)]="form.timezone" [disabled]="!auth.isAdmin()"
-                 [placeholder]="defaults()?.timezone ? 'admin2 default: ' + defaults()!.timezone : 'Server default (type to search, e.g. Kolkata)'" />
+                 [placeholder]="defaults()?.timezone ? 'Platform default: ' + defaults()!.timezone : 'Server default (type to search, e.g. Kolkata)'" />
           <datalist id="tz-list">
             @for (z of zones; track z) { <option [value]="z"></option> }
           </datalist>
           <small class="muted">Times shown in all alerts.
-            @if (defaults()?.timezone) { Leave empty to use the admin's. }
+            @if (defaults()?.timezone) { Leave empty to use the platform default. }
             @if (auth.isAdmin() && form.timezone !== localZone) {
               <a href="" (click)="$event.preventDefault(); form.timezone = localZone">Use {{ localZone }}</a>
             }
@@ -111,29 +111,6 @@ const modernZone = (z: string) => RENAMED[z] ?? z;
         </div>
       </section>
     }
-
-    @if (auth.isSuper() && server(); as s) {
-      <section class="s-section">
-        <h3>Server</h3>
-        <p class="muted">Applies to the whole server (all tenants).</p>
-        <div class="s-fields">
-          <label class="inline"><input type="checkbox" [(ngModel)]="s.backup_enabled" /> Daily database backup</label>
-          <label>Keep backups for (days)
-            <input type="number" min="1" max="365" [(ngModel)]="s.backup_keep_days" />
-            <small class="muted">Saved in {{ s.backup_dir }}. Default 7.</small>
-          </label>
-          <label class="inline"><input type="checkbox" [(ngModel)]="s.dns_cache" /> DNS cache (60 seconds)</label>
-        </div>
-        <div class="row">
-          <button class="btn primary" (click)="saveServer(s)">Save</button>
-          <button class="btn" (click)="backupNow()">Backup now</button>
-          @if (serverNotice()) { <span class="muted">{{ serverNotice() }}</span> }
-        </div>
-        @if (s.backups?.length) {
-          <p class="muted">Backups: @for (b of s.backups; track b.name) { <span class="tag">{{ b.name }} ({{ b.size_kb }} KB)</span> }</p>
-        }
-      </section>
-    }
   `,
 })
 export class GeneralSettingsComponent {
@@ -152,8 +129,6 @@ export class GeneralSettingsComponent {
   notice = signal('');
   db = signal<DatabaseInfo | null>(null);
   dbNotice = signal('');
-  server = signal<ServerSettings | null>(null);
-  serverNotice = signal('');
   defaults = signal<AdminDefaults | null>(null);
   private confirm = inject(ConfirmService);
 
@@ -166,7 +141,6 @@ export class GeneralSettingsComponent {
       this.api.database().subscribe((d) => this.db.set(d));
       this.api.adminDefaults().subscribe((d) => this.defaults.set(d));
     }
-    if (this.auth.isSuper()) this.api.server().subscribe((s) => this.server.set(s));
   }
 
   private setForm(g: GeneralSettings): void {
@@ -209,23 +183,6 @@ export class GeneralSettingsComponent {
     this.api.clearStats().subscribe({
       next: (d) => { this.db.set(d); this.dbNotice.set('Statistics cleared.'); },
       error: (e) => this.dbNotice.set(errorText(e)),
-    });
-  }
-
-  saveServer(s: ServerSettings): void {
-    const body = { backup_enabled: s.backup_enabled, backup_keep_days: Number(s.backup_keep_days), dns_cache: s.dns_cache,
-      allow_private_targets: s.allow_private_targets, allowed_cidrs: s.allowed_cidrs };
-    this.api.saveServer(body).subscribe({
-      next: (r) => { this.server.set(r); this.serverNotice.set('Saved.'); },
-      error: (e) => this.serverNotice.set(errorText(e)),
-    });
-  }
-
-  backupNow(): void {
-    this.serverNotice.set('Backing up...');
-    this.api.backupNow().subscribe({
-      next: (r) => { this.server.set(r); this.serverNotice.set('Backup done.'); },
-      error: (e) => this.serverNotice.set(errorText(e)),
     });
   }
 }

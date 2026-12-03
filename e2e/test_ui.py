@@ -6,7 +6,7 @@ from conftest import call, sign_in
 def test_sign_in(page, server):
     base, _ = server
     page.goto(f"{base}/login")
-    page.locator("input[name=u]").fill("admin")
+    page.locator("input[name=u]").fill("main")
     page.locator("input[name=p]").fill("wrong-password")
     page.locator("button.btn.primary").click()
     expect(page.locator(".auth-error")).to_be_visible()
@@ -32,13 +32,32 @@ def test_monitor_detail(page, server):
     expect(page.get_by_role("heading", name="Response time")).to_be_visible()
 
 
-PAGES = ["/", "/activity", "/incidents", "/maintenance", "/monitors/new", "/status-pages", "/settings/general",
-         "/settings/notifications", "/settings/projects", "/settings/users", "/settings/tenants", "/settings/locations",
-         "/settings/security", "/settings/audit", "/settings/backup", "/settings/about"]
+PAGES = ["/", "/activity", "/incidents", "/maintenance", "/monitors/new", "/status-pages", "/automation",
+         "/automation/jobs", "/settings/general", "/settings/notifications", "/settings/projects", "/settings/users",
+         "/settings/features", "/settings/locations", "/settings/security", "/settings/audit", "/settings/backup",
+         "/settings/about"]
+SUPER_PAGES = ["/settings/tenants", "/settings/notices", "/settings/security", "/settings/about"]
+
+
+def _visit_all(page, base: str, paths: list[str], prefix: str = "") -> None:
+    """Open every page on desktop and phone size; no page may scroll sideways on the phone."""
+    import os
+    shots = os.environ.get("E2E_SHOTS")
+    for width, height, tag in ((1280, 900, ""), (390, 844, "m_")):
+        page.set_viewport_size({"width": width, "height": height})
+        for path in paths:
+            page.goto(f"{base}{path}")
+            page.wait_for_timeout(800)
+            expect(page.locator("main.main")).to_be_visible()
+            if tag:
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), \
+                    f"{path} scrolls sideways on mobile"
+            if shots:
+                name = prefix + tag + (path.strip("/").replace("/", "_") or "dashboard")
+                page.screenshot(path=os.path.join(shots, name + ".png"), full_page=True)
 
 
 def test_pages_render_without_errors(page, server):
-    import os
     base, token = server
     # Data so lists, tables and alerts are filled on every page
     proj = call(base, "POST", "/api/projects", {"name": "Shop platform"}, token)
@@ -60,22 +79,97 @@ def test_pages_render_without_errors(page, server):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     sign_in(page, base)
-    shots = os.environ.get("E2E_SHOTS")
-    for path in PAGES:
-        page.goto(f"{base}{path}")
-        page.wait_for_timeout(800)
-        expect(page.locator("main.main")).to_be_visible()
-        if shots:
-            page.screenshot(path=os.path.join(shots, path.strip("/").replace("/", "_") or "dashboard") + ".png", full_page=True)
-    page.set_viewport_size({"width": 390, "height": 844})
-    for path in PAGES:
-        page.goto(f"{base}{path}")
-        page.wait_for_timeout(800)
-        expect(page.locator("main.main")).to_be_visible()
-        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), f"{path} scrolls sideways on mobile"
-        if shots:
-            page.screenshot(path=os.path.join(shots, "m_" + (path.strip("/").replace("/", "_") or "dashboard")) + ".png", full_page=True)
+    _visit_all(page, base, PAGES)
     assert errors == []
+
+
+def test_super_admin_pages(page, server):
+    """admin2 only manages tenants and platform notices; tenant pages send him back to Tenants."""
+    base, _ = server
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    sign_in(page, base, "admin2", "Tenants")
+    expect(page).to_have_url(f"{base}/settings/tenants")
+    expect(page.locator("td", has_text="Main").first).to_be_visible()
+    for path in ("/", "/settings/users", "/automation"):
+        page.goto(f"{base}{path}")
+        page.get_by_role("heading", name="Tenants", exact=True).wait_for()
+        expect(page).to_have_url(f"{base}/settings/tenants")
+    _visit_all(page, base, SUPER_PAGES, "super_")
+    assert errors == []
+
+
+def test_super_admin_creates_tenant_and_opens_it(page, server):
+    """New tenant gets a sign-in user named like its ID; the super admin can open it and go back."""
+    base, _ = server
+    import os
+    shots = os.environ.get("E2E_SHOTS")
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    sign_in(page, base, "admin2", "Tenants")
+    page.get_by_role("button", name="Add tenant").click()
+    page.locator("input[name=nm]").fill("Blue Shop")
+    expect(page.locator("input[name=sl]")).to_have_value("blueshop")
+    page.locator("input[name=sl]").fill("")
+    page.locator("input[name=sl]").press_sequentially("Blue-Shop2")
+    expect(page.locator("input[name=sl]")).to_have_value("blueshop2")  # small letters and digits only
+    page.locator("input[name=ap]").fill("Temp12345")
+    if shots:
+        page.screenshot(path=os.path.join(shots, "super_tenant_create.png"), full_page=True)
+    page.get_by_role("button", name="Create tenant").click()
+    expect(page.get_by_text('Sign in with user name "blueshop2"')).to_be_visible()
+    row = page.locator("tr", has_text="Blue Shop")
+    expect(row.locator("td.mono")).to_have_text("blueshop2")
+    # Set a password for the sign-in user
+    row.get_by_role("button", name="Set password").click()
+    page.locator("input[name=np]").fill("Other12345")
+    page.locator("input[name=mc]").uncheck()
+    if shots:
+        page.screenshot(path=os.path.join(shots, "super_tenant_password.png"), full_page=True)
+    page.locator("form button.btn.primary", has_text="Set password").click()
+    expect(page.get_by_text('Password set for "blueshop2"')).to_be_visible()
+    # Open the tenant: tenant menu, banner, admin pages; then back to master
+    row.get_by_role("button", name="Open").click()
+    page.get_by_role("heading", name="Dashboard", exact=True).wait_for()
+    expect(page.locator(".notice-bar", has_text="Blue Shop")).to_be_visible()
+    page.goto(f"{base}/settings/users")
+    expect(page.locator("td", has_text="blueshop2").first).to_be_visible()
+    if shots:
+        for w, h, tag in ((1280, 900, ""), (390, 844, "m_")):
+            page.set_viewport_size({"width": w, "height": h})
+            page.wait_for_timeout(400)
+            page.screenshot(path=os.path.join(shots, f"super_{tag}open_users.png"), full_page=True)
+        page.set_viewport_size({"width": 1280, "height": 900})
+    page.locator("main .notice-bar").get_by_role("button", name="Back to master").click()
+    page.get_by_role("heading", name="Tenants", exact=True).wait_for()
+    expect(page.locator(".notice-bar", has_text="working inside")).to_have_count(0)
+    # The tenant's own sign-in works with the new password
+    page.context.clear_cookies()
+    page.evaluate("localStorage.clear()")
+    page.goto(f"{base}/login")
+    page.locator("input[name=u]").fill("blueshop2")
+    page.locator("input[name=p]").fill("Other12345")
+    page.locator("button.btn.primary").click()
+    page.get_by_role("heading", name="Dashboard", exact=True).wait_for()
+    assert errors == []
+
+
+def test_platform_notice_shows_in_tenants(page, server):
+    base, _ = server
+    from conftest import DATA
+    root = DATA["root"]
+    n = call(base, "POST", "/api/platform/notices", {"message": "Planned downtime Sunday 02:00 UTC",
+                                                     "severity": "critical"}, root)
+    try:
+        sign_in(page, base)
+        bar = page.locator(".notice-bar", has_text="Planned downtime")
+        expect(bar).to_be_visible()
+        expect(bar.locator(".nb-close")).to_have_count(0)  # critical notices cannot be hidden
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(bar).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+    finally:
+        call(base, "DELETE", f"/api/platform/notices/{n['id']}", None, root)
 
 
 def test_audit_log_has_sign_ins(page, server):

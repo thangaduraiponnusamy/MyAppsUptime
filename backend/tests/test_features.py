@@ -2,9 +2,9 @@ import asyncio
 import socket
 from datetime import date, datetime, timedelta, timezone
 
-from conftest import auth
+from conftest import MAIN, auth, new_tenant
 
-from app import api, backup, dnscache, expiry, notifier, scheduler, tenancy
+from app import api, backup, config, dnscache, expiry, notifier, scheduler, tenancy
 from app.checks import CheckResult
 from app.models import Incident, Monitor
 
@@ -19,7 +19,7 @@ def make_monitor(client, su, **extra):
 
 
 def record(monitor_id, status, message="x"):
-    asyncio.run(scheduler.record_result(tenancy.DEFAULT, monitor_id, CheckResult(status, 10.0, message)))
+    asyncio.run(scheduler.record_result(MAIN, monitor_id, CheckResult(status, 10.0, message)))
 
 
 def monitor(client, su, monitor_id):
@@ -37,8 +37,8 @@ def test_team_picks_its_channels(client, su):
     team = client.post("/api/projects", json={"name": "Picky", "channel_ids": [tg]}, headers=su).json()
     assert team["channel_ids"] == [tg]
     m = make_monitor(client, su, project_id=team["id"])
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        channels, *_ = scheduler.build_alert(db, tenancy.DEFAULT, db.get(Monitor, m["id"]), "down", "x")
+    with tenancy.session_for(MAIN) as db:
+        channels, *_ = scheduler.build_alert(db, MAIN, db.get(Monitor, m["id"]), "down", "x")
     assert [c.id for c in channels] == [tg]
     assert client.post("/api/projects", json={"name": "Bad", "channel_ids": [99999]}, headers=su).status_code == 422
     client.delete(f"/api/notifications/{tg}", headers=su)
@@ -60,7 +60,7 @@ def test_down_only_after_n_failed_checks(client, su):
     record(m["id"], "up")
     got = monitor(client, su, m["id"])
     assert got["status"] == "up" and got["fail_count"] == 0
-    with tenancy.session_for(tenancy.DEFAULT) as db:
+    with tenancy.session_for(MAIN) as db:
         assert db.query(Incident).filter_by(monitor_id=m["id"]).count() == 1
 
 
@@ -68,7 +68,7 @@ def test_degraded_only_after_slow_checks_in_a_row(client, su):
     m = make_monitor(client, su)
 
     def check(latency):
-        asyncio.run(scheduler.record_result(tenancy.DEFAULT, m["id"], CheckResult("up", latency, "HTTP 200")))
+        asyncio.run(scheduler.record_result(MAIN, m["id"], CheckResult("up", latency, "HTTP 200")))
         return monitor(client, su, m["id"])["status"]
 
     for i in range(25):
@@ -150,10 +150,10 @@ def test_expiry_job_warns_once_per_level(client, su, monkeypatch):
     monkeypatch.setattr(notifier, "send", fake_send)
 
     def run():
-        with tenancy.session_for(tenancy.DEFAULT) as db:
+        with tenancy.session_for(MAIN) as db:
             db.get(Monitor, m["id"]).expiry_checked_at = None
             db.commit()
-        asyncio.run(scheduler.check_expiry(tenancy.DEFAULT, None, {}))
+        asyncio.run(scheduler.check_expiry(MAIN, None, {}))
         return [a for a in sent if a.monitor == "cert"]
 
     assert len(run()) == 1 and sent[-1].status == "warning" and "expires in 13 days" in sent[-1].title
@@ -210,10 +210,10 @@ def test_status_page_domain_logo_and_public_note(client, su):
     target = next(i for i in incident if i["monitor_id"] == m["id"])
     ack = {"by": "ops", "note": "internal", "public_note": "We are fixing it"}
     acked = client.post(f"/api/incidents/{target['id']}/ack", json=ack, headers=su)
-    assert acked.status_code == 200 and acked.json()["acknowledged_by"] == "admin"
+    assert acked.status_code == 200 and acked.json()["acknowledged_by"] == "main"
     more = client.post(f"/api/incidents/{target['id']}/ack",
                        json={"note": "restarted", "public_note": "We are fixing it"}, headers=su).json()
-    assert [(a["by"], a["note"]) for a in more["acks"]] == [("admin", "internal"), ("admin", "restarted")]
+    assert [(a["by"], a["note"]) for a in more["acks"]] == [("main", "internal"), ("main", "restarted")]
 
     public = client.get("/api/public/status/acme-status").json()
     assert public["logo"] == logo
@@ -244,38 +244,35 @@ def test_shrink_and_clear_stats(client, su):
     assert cleared["heartbeats"] == 0 and cleared["incidents"] == 0
 
 
-def test_server_settings_super_admin_only(client, su):
-    r = client.get("/api/settings/server", headers=su)
-    assert r.status_code == 200 and r.json()["backup_keep_days"] == 7
-    saved = client.put("/api/settings/server", json={"backup_enabled": True, "backup_keep_days": 5, "dns_cache": True},
-                       headers=su)
-    assert saved.json()["backup_keep_days"] == 5 and dnscache.enabled()
-    client.put("/api/settings/server", json={"backup_enabled": True, "backup_keep_days": 7, "dns_cache": False},
-               headers=su)
-    body = {"slug": "gamma", "name": "Gamma", "admin_username": "gamma-admin", "admin_password": "Gamma12345"}
-    client.post("/api/tenants", json=body, headers=su)
-    token = client.post("/api/auth/login", json={"username": "gamma-admin", "password": "Gamma12345"}).json()["token"]
-    client.post("/api/auth/password", json={"current": "Gamma12345", "new": "Gamma123456"}, headers=auth(token))
-    assert client.get("/api/settings/server", headers=auth(token)).status_code == 403
-    assert client.get("/api/settings/database", headers=auth(token)).status_code == 200
+def test_server_settings_come_from_env(client, su, monkeypatch):
+    with tenancy.session_for(MAIN) as db:
+        assert config.get_setting(db, "server")["backup_keep_days"] == 7
+    monkeypatch.setenv("BACKUP_KEEP_DAYS", "5")
+    monkeypatch.setenv("DNS_CACHE", "true")
+    monkeypatch.setenv("ALLOWED_CIDRS", "10.0.0.0/8, bad")
+    with tenancy.session_for(MAIN) as db:
+        server = config.get_setting(db, "server")
+    assert server["backup_keep_days"] == 5 and server["dns_cache"] is True and server["allowed_cidrs"] == ["10.0.0.0/8"]
+    assert client.get("/api/settings/server", headers=su).status_code in (404, 405)
+    assert client.get("/api/settings/database", headers=new_tenant(client, "gamma")).status_code == 200
 
 
 def test_sign_in_history(client, su):
-    body = {"username": "hist-user", "password": "Hist12345", "role": "member"}
+    body = {"username": "histuser", "password": "Hist12345", "role": "member"}
     assert client.post("/api/users", json=body, headers=su).status_code == 201
-    assert client.post("/api/auth/login", json={"username": "hist-user", "password": "wrong-pass"}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "histuser", "password": "wrong-pass"}).status_code == 401
     phone = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"}
-    token = client.post("/api/auth/login", json={"username": "hist-user", "password": "Hist12345"},
+    token = client.post("/api/auth/login", json={"username": "histuser", "password": "Hist12345"},
                         headers=phone).json()["token"]
     client.post("/api/auth/password", json={"current": "Hist12345", "new": "Hist123456"}, headers=auth(token))
 
     own = client.get("/api/logins", headers=auth(token)).json()
-    assert [e["success"] for e in own] == [True, False] and {e["username"] for e in own} == {"hist-user"}
+    assert [e["success"] for e in own] == [True, False] and {e["username"] for e in own} == {"histuser"}
     assert own[0]["device"] == "Chrome on Android"
     everyone = client.get("/api/logins", params={"limit": 500}, headers=su).json()
-    assert {"admin", "hist-user"} <= {e["username"] for e in everyone}
+    assert {"main", "histuser"} <= {e["username"] for e in everyone}
     assert len(client.get("/api/logins", params={"limit": 1}, headers=su).json()) == 1
-    user = next(u for u in client.get("/api/users", headers=su).json() if u["username"] == "hist-user")
+    user = next(u for u in client.get("/api/users", headers=su).json() if u["username"] == "histuser")
     assert user["last_login_at"]
 
 
@@ -308,24 +305,24 @@ def test_user_access_to_projects_and_single_services(client, su):
     cart = make_monitor(client, su, name="cart", project_id=shop["id"])
     db_mon = make_monitor(client, su, name="db", project_id=ops["id"])
     other = make_monitor(client, su, name="hidden", project_id=ops["id"])
-    body = {"username": "access-user", "password": "Access12345", "email": "access@example.com",
+    body = {"username": "accessuser", "password": "Access12345", "email": "access@example.com",
             "project_ids": [shop["id"]], "monitor_ids": [db_mon["id"]]}
     r = client.post("/api/users", json=body, headers=su)
     assert r.status_code == 201, r.text
     assert r.json()["project_ids"] == [shop["id"]] and r.json()["monitor_ids"] == [db_mon["id"]]
-    assert client.post("/api/users", json={**body, "username": "bad-access", "project_ids": [99999]},
+    assert client.post("/api/users", json={**body, "username": "badaccess", "email": None, "project_ids": [99999]},
                        headers=su).status_code == 422
 
-    token = client.post("/api/auth/login", json={"username": "access-user", "password": "Access12345"}).json()["token"]
+    token = client.post("/api/auth/login", json={"username": "accessuser", "password": "Access12345"}).json()["token"]
     client.post("/api/auth/password", json={"current": "Access12345", "new": "Access123456"}, headers=auth(token))
     seen = {x["id"] for x in client.get("/api/monitors", headers=auth(token)).json()}
     assert cart["id"] in seen and db_mon["id"] in seen and other["id"] not in seen
     assert {p["name"] for p in client.get("/api/projects", headers=auth(token)).json()} == {"Shop", "Ops"}
 
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        _, _, emails, _ = scheduler.build_alert(db, tenancy.DEFAULT, db.get(Monitor, db_mon["id"]), "down", "x")
+    with tenancy.session_for(MAIN) as db:
+        _, _, emails, _ = scheduler.build_alert(db, MAIN, db.get(Monitor, db_mon["id"]), "down", "x")
         assert "access@example.com" in emails
-        _, _, emails, _ = scheduler.build_alert(db, tenancy.DEFAULT, db.get(Monitor, other["id"]), "down", "x")
+        _, _, emails, _ = scheduler.build_alert(db, MAIN, db.get(Monitor, other["id"]), "down", "x")
         assert "access@example.com" not in emails
 
     uid = r.json()["id"]
@@ -341,16 +338,16 @@ def test_user_alert_channels(client, su):
                      headers=su).json()["id"]
     team = client.post("/api/projects", json={"name": "Kinds", "email_members": True}, headers=su).json()
     m = make_monitor(client, su, name="kinds", project_id=team["id"])
-    r = client.post("/api/users", json={"username": "kinds-user", "password": "Kinds12345", "email": "kinds@example.com",
+    r = client.post("/api/users", json={"username": "kindsuser", "password": "Kinds12345", "email": "kinds@example.com",
                                         "project_ids": [team["id"]]}, headers=su)
     assert r.json()["alert_channels"] is None
-    token = client.post("/api/auth/login", json={"username": "kinds-user", "password": "Kinds12345"}).json()["token"]
+    token = client.post("/api/auth/login", json={"username": "kindsuser", "password": "Kinds12345"}).json()["token"]
     me = client.get("/api/auth/me", headers=auth(token)).json()
     assert {"id": -1, "name": "Email"} in me["alert_options"] and tg in [o["id"] for o in me["alert_options"]]
 
     def sent():
-        with tenancy.session_for(tenancy.DEFAULT) as db:
-            channels, _, emails, _ = scheduler.build_alert(db, tenancy.DEFAULT, db.get(Monitor, m["id"]), "down", "x")
+        with tenancy.session_for(MAIN) as db:
+            channels, _, emails, _ = scheduler.build_alert(db, MAIN, db.get(Monitor, m["id"]), "down", "x")
         return "kinds@example.com" in emails, tg in [c.id for c in channels]
 
     assert sent() == (True, True)
@@ -370,12 +367,12 @@ def test_audit_log(client, su):
     rows = [e for e in client.get("/api/audit", params={"q": "audited"}, headers=su).json()]
     assert [(e["action"], e["kind"], e["target"]) for e in rows] == [
         ("deleted", "monitor", "audited"), ("paused", "monitor", "audited"), ("created", "monitor", "audited")]
-    assert rows[0]["username"] == "admin" and rows[0]["ip"] == "testclient"
+    assert rows[0]["username"] == "main" and rows[0]["ip"] == "testclient"
     general = client.get("/api/settings/general", headers=su).json()
     client.put("/api/settings/general", json=general, headers=su)
     top = client.get("/api/audit", params={"limit": 1}, headers=su).json()[0]
     assert (top["action"], top["kind"], top["target"]) == ("updated", "settings", "general")
-    token = client.post("/api/auth/login", json={"username": "hist-user", "password": "Hist123456"}).json()["token"]
+    token = client.post("/api/auth/login", json={"username": "histuser", "password": "Hist123456"}).json()["token"]
     assert client.get("/api/audit", headers=auth(token)).status_code == 403
 
 

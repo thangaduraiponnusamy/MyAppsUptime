@@ -43,10 +43,10 @@ export class MonitorStore {
   /** The one picked project, or null when none or several are picked */
   readonly project = computed<number | null>(() => (this.projectIds().length === 1 ? this.projectIds()[0] : null));
 
-  /** Poll only while signed in, at the interval set in Settings > General. */
+  /** Poll only while signed in to a tenant, at the interval set in Settings > General. */
   private readonly pollMs = computed(() => {
     const u = this.auth.user();
-    return u && !u.must_change_password ? this.auth.refreshMs() : 0;
+    return u && !u.must_change_password && !this.auth.onMaster() ? this.auth.refreshMs() : 0;
   });
 
   constructor() {

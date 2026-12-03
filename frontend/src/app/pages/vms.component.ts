@@ -100,7 +100,7 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
     <div class="page-head"><div><h1>Automation</h1></div></div>
     <div class="settings-layout card">
       <nav class="settings-nav">
-        @if (isSuper()) {
+        @if (isAdmin()) {
           <a routerLink="/automation" routerLinkActive="active" [routerLinkActiveOptions]="exactPath"><app-icon name="server" [size]="16" /> Servers</a>
         }
         <a routerLink="/automation/jobs" routerLinkActive="active"><app-icon name="clock" [size]="16" /> Jobs</a>
@@ -206,7 +206,7 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
             <div class="sep full"><span class="field-label">Sharing</span></div>
             <label class="full">Projects that can use this server
               <app-multi-select [options]="projectItems()" [picked]="serverProjects()" (pickedChange)="serverProjects.set($event)"
-                placeholder="None (super admins only)" empty="No projects yet." />
+                placeholder="None (admins only)" empty="No projects yet." />
               <small class="muted">Users with Automation can run jobs on it for these projects. They never see the password or key.</small>
             </label>
           }
@@ -247,7 +247,7 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
         <div>
         <h2 class="s-title">Jobs</h2>
         <p class="muted">Run commands or copy backups on your servers, on a schedule or with Run now.
-          @if (!isSuper()) { You see the jobs of your projects. @if (!canAdd()) { You can view them only. } }</p>
+          @if (!isAdmin()) { You see the jobs of your projects. @if (!canAdd()) { You can view them only. } }</p>
 
         <section class="s-section">
           <div class="s-head">
@@ -270,7 +270,7 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
             @if (bad(jErr, 'name'); as e) { <small class="error">{{ e }}</small> }</label>
           <label>Project
             <select name="proj" [ngModel]="jobProject()" (ngModelChange)="jobProject.set($event); seen.add('proj')" [class.bad]="bad(jErr, 'proj')">
-              @if (isSuper()) { <option [ngValue]="null">None (super admins only)</option> }
+              @if (isAdmin()) { <option [ngValue]="null">None (admins only)</option> }
               @else { <option [ngValue]="null" disabled>Pick a project</option> }
               @for (p of jobProjects(); track p.id) { <option [ngValue]="p.id">{{ p.label }}</option> }
             </select>
@@ -290,7 +290,7 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
               @else { <small class="muted">Lines starting with # are skipped. Each line runs as the server's sign-in user.</small> }
             </label>
           } @else {
-            @if (isSuper()) {
+            @if (isAdmin()) {
             <div class="full">
               <div class="segmented">
                 <button type="button" class="chip" [class.active]="j.source === 'paths'" (click)="j.source = 'paths'">Folders from a server</button>
@@ -376,11 +376,11 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
                     @if (canChange(x)) { <button class="btn sm primary" (click)="runJob(x)" [disabled]="x.running">Run now</button> }
                     <button class="btn sm" (click)="showRuns(x)">History</button>
                     @if (canChange(x)) { <button class="btn sm" (click)="editJob(x)">Edit</button> }
-                    @if (isSuper()) { <button class="btn sm danger" (click)="removeJob(x)" [disabled]="x.running">Delete</button> }
+                    @if (isAdmin()) { <button class="btn sm danger" (click)="removeJob(x)" [disabled]="x.running">Delete</button> }
                   </td>
                 </tr>
               } @empty {
-                <tr><td colspan="5" class="empty">No jobs yet.{{ machines().length || !canAdd() ? '' : (isSuper() ? ' Add a server first.' : ' No server is shared with your projects yet.') }}</td></tr>
+                <tr><td colspan="5" class="empty">No jobs yet.{{ machines().length || !canAdd() ? '' : (isAdmin() ? ' Add a server first.' : ' No server is shared with your projects yet.') }}</td></tr>
               }
             </tbody>
           </table>
@@ -423,7 +423,7 @@ export class VmsComponent implements OnDestroy {
   private confirm = inject(ConfirmService);
   private store = inject(MonitorStore);
   private auth = inject(AuthService);
-  isSuper = this.auth.isSuper;
+  isAdmin = this.auth.isAdmin;
   readonly exactPath: IsActiveMatchOptions = { paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored' };
   tab = signal<'machines' | 'jobs'>('machines');
   machines = signal<Machine[]>([]);
@@ -431,13 +431,13 @@ export class VmsComponent implements OnDestroy {
   jobProject = signal<number | null>(null);
   serverProjects = signal(new Set<number>());
   projectItems = computed(() => this.store.projects().map((p) => ({ id: p.id!, label: p.name })));
-  // Projects a job can belong to: all for super admins, else the ones the user can change
+  // Projects a job can belong to: all for admins, else the ones the user can change
   jobProjects = computed(() => this.projectItems().filter((p) => this.auth.canEditProject(p.id)));
-  canAdd = computed(() => this.isSuper() || this.jobProjects().length > 0);
+  canAdd = computed(() => this.isAdmin() || this.jobProjects().length > 0);
   // Others only use servers shared with the job's project
   jobMachines = computed(() => {
     const p = this.jobProject();
-    return this.isSuper() ? this.machines() : this.machines().filter((x) => p != null && (x.project_ids ?? []).includes(p));
+    return this.isAdmin() ? this.machines() : this.machines().filter((x) => p != null && (x.project_ids ?? []).includes(p));
   });
   machineOptions = computed(() => this.jobMachines().map((x) => ({ id: x.id!, label: x.name })));
   // Hosts from this tenant's monitors that are not added as servers yet
@@ -501,7 +501,7 @@ export class VmsComponent implements OnDestroy {
   };
 
   private loadMachines(): void {
-    (this.isSuper() ? this.api.machines() : this.api.jobServers()).subscribe((list) => this.machines.set(list));
+    (this.isAdmin() ? this.api.machines() : this.api.jobServers()).subscribe((list) => this.machines.set(list));
   }
 
   private loadJobs(): void {
@@ -553,7 +553,7 @@ export class VmsComponent implements OnDestroy {
     const e: Record<string, string> = {};
     const lines = (t: string) => t.split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
     if (!j.name.trim()) e['name'] = 'Enter a name.';
-    if (!this.isSuper() && this.jobProject() == null) e['proj'] = 'Pick a project.';
+    if (!this.isAdmin() && this.jobProject() == null) e['proj'] = 'Pick a project.';
     if (j.kind === 'command') {
       if (!this.picked().size) e['servers'] = 'Pick at least one server.';
       if (!lines(this.script).length) e['steps'] = 'Enter at least one command.';
@@ -681,7 +681,7 @@ export class VmsComponent implements OnDestroy {
   }
 
   canChange(x: VmJob): boolean {
-    return this.isSuper() || (x.project_id != null && this.auth.canEditProject(x.project_id));
+    return this.isAdmin() || (x.project_id != null && this.auth.canEditProject(x.project_id));
   }
 
   describe(x: VmJob): string {
@@ -724,7 +724,7 @@ export class VmsComponent implements OnDestroy {
     this.script = x ? x.steps.join('\n') : '';
     this.pathText = x ? x.paths.join('\n') : '';
     this.picked.set(new Set(x?.machine_ids ?? []));
-    this.jobProject.set(x?.project_id ?? (this.isSuper() ? null : this.jobProjects()[0]?.id ?? null));
+    this.jobProject.set(x?.project_id ?? (this.isAdmin() ? null : this.jobProjects()[0]?.id ?? null));
     this.resetChecks();
     this.notice.set('');
     this.jobForm.set(true);

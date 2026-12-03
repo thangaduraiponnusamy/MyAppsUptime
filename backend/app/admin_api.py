@@ -1,4 +1,3 @@
-import asyncio
 import csv
 import io
 import logging
@@ -7,22 +6,24 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from . import audit as audit_log
-from . import access, backup, dnscache, login_guard, notifier, tenancy
+from . import access, login_guard, notifier, tenancy
 from .api import DEFAULT_PROJECT, default_project
-from .auth import (ACCOUNT_LOCK_AFTER, ACCOUNT_LOCK_MIN, LOGIN_IP_PER_MIN, LOGIN_USER_PER_MIN, RESET_MIN, Principal,
-                   bearer, check_lock, client_ip, create_reset_token, create_session, current_user,
+from .auth import (ACCOUNT_LOCK_AFTER, ACCOUNT_LOCK_MIN, LOGIN_IP_PER_MIN, LOGIN_USER_PER_MIN, RESET_MIN, SUPER_NAME,
+                   Principal, bearer, can_open_tenants, check_lock, client_ip, create_reset_token, create_session, current_user,
                    end_all_sessions, end_session, get_db, hash_password, rate_limit, record_fail,
-                   require_admin, require_super, require_user, token_tenant, use_reset_token, verify_password,
+                   require_admin, require_user, token_tenant, use_reset_token, verify_password,
                    visible_monitor_ids)
 from .config import APP_VERSION, get_setting, put_setting
 from .models import (AlertEvent, AuditEvent, AuthToken, Heartbeat, Incident, IncidentAck, LoginEvent, Machine, Monitor,
-                     NotificationChannel, Project, User, VmJob, aware, utcnow)
-from .schemas import (ALERT_EMAIL, AlertChannelsIn, AlertOption, AuditEventOut, DatabaseInfo, FeatureSettings, ForgotIn, GeneralSettings, LoginEventOut, LoginIn, LoginOut, MeOut, PasswordIn,
-                      ProjectIn, ProjectOut, ResetIn, ServerOut, ServerSettings, SessionOut, SmtpOut, SmtpSettings,
+                     NotificationChannel, Project, PushSubscription, User, VmJob, aware, utcnow)
+from .schemas import (ALERT_EMAIL, EMAIL_PATTERN, AlertChannelsIn, AlertOption, AuditEventOut, DatabaseInfo,
+                      FeatureSettings, ForgotIn, GeneralSettings, LoginEventOut, LoginIn, LoginOut, MeOut, PasswordIn,
+                      ProjectIn, ProjectOut, ResetIn, SessionOut, SmtpOut, SmtpSettings,
                       SmtpTestIn, UserCreate, UserOut, UserUpdate)
 
 log = logging.getLogger(__name__)
@@ -63,7 +64,9 @@ def _me(db: Session, user: Principal) -> MeOut:
                  refresh_sec=get_setting(db, "general")["refresh_sec"],
                  tenant=user.tenant, tenant_name=tenancy.name(user.tenant),
                  active_tenant=user.active, active_tenant_name=tenancy.name(user.active),
-                 features=access.features(db, user), edit_project_ids=_sorted(access.edit_projects(db, user)))
+                 open_tenants=user.is_super and can_open_tenants(),
+                 features=access.features(db, user), edit_project_ids=_sorted(access.edit_projects(db, user)),
+                 admin_project_ids=sorted(access.admin_projects(db, user)))
 
 
 def _sorted(ids: set[int] | None) -> list[int] | None:
@@ -311,6 +314,25 @@ def my_alerts(body: AlertChannelsIn, user: Principal = Depends(current_user), db
     return _me(db, user)
 
 
+class EmailIn(BaseModel):
+    email: str | None = Field(default=None, pattern=EMAIL_PATTERN, max_length=200)
+
+
+@auth.put("/email", response_model=MeOut)
+def my_email(body: EmailIn, request: Request, user: Principal = Depends(current_user),
+             db: Session = Depends(get_db)):
+    """The super admin has no user list, so the email for security alerts is set here."""
+    if not user.is_super:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Ask your admin to change your email")
+    with tenancy.session_for(user.tenant) as home:
+        _unique_email(home, body.email, user.id)
+        row = _get(home, User, user.id)
+        row.email = body.email or None
+        audit_log.record(home, request, user.username, "updated", "account", user.username, "email", user.id)
+        home.commit()
+    return _me(db, user)
+
+
 # ---------- users ----------
 
 def _active_admins(db: Session, exclude: int) -> int:
@@ -318,33 +340,60 @@ def _active_admins(db: Session, exclude: int) -> int:
         User.role.in_(("admin", "superadmin")), User.active.is_(True), User.id != exclude)) or 0
 
 
-def _unique_username(db: Session, username: str, self_id: int | None) -> None:
-    """User names are unique across all tenants, so sign-in knows which tenant to use."""
+RESERVED_NAMES = {"admin", "administrator"}  # never a user name; admin2 only in master
+USERNAME_RE = re.compile(r"[a-z0-9]{2,60}")  # older names with other characters keep working
+
+
+def _taken(db: Session, column, value: str, self_id: int | None) -> bool:
+    """True when another user in any tenant already has this value (case-insensitive)."""
     here = tenancy.tenant_of(db)
-    query = select(User).where(func.lower(User.username) == username.lower())
+    query = select(User).where(func.lower(column) == value.lower())
     for slug in tenancy.slugs(active_only=False):
         if slug == here:
             other = db.scalar(query)
-            taken = other is not None and other.id != self_id
+            if other is not None and other.id != self_id:
+                return True
         else:
             with tenancy.session_for(slug) as other_db:
-                taken = other_db.scalar(query) is not None
-        if taken:
-            raise HTTPException(status.HTTP_409_CONFLICT, "User name already exists")
+                if other_db.scalar(query) is not None:
+                    return True
+    return False
+
+
+def _unique_username(db: Session, username: str, self_id: int | None, old: str | None = None) -> None:
+    """User names are unique across all tenants, so sign-in knows which tenant to use."""
+    name = username.lower()
+    if name != (old or "").lower():
+        if not USERNAME_RE.fullmatch(username):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                "User name: 2-60 small letters and digits only, no spaces or special characters")
+        if name in RESERVED_NAMES or (name == SUPER_NAME and tenancy.tenant_of(db) != tenancy.DEFAULT):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"The user name {username} is reserved")
+    if _taken(db, User.username, username, self_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "User name already exists")
+
+
+def _unique_email(db: Session, email: str | None, self_id: int | None) -> None:
+    """One email belongs to one user across all tenants."""
+    if email and _taken(db, User.email, email, self_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Email already used by another user")
 
 
 def _check_role(db: Session, me: Principal, role: str, user: User | None) -> None:
     if user is not None and user.role == role:
         return
-    if tenancy.tenant_of(db) == tenancy.DEFAULT:
-        if role == "admin":
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                f"The {tenancy.DEFAULT_NAME} tenant has super admins, contributors and readers only")
-        if role == "superadmin" and not me.is_super:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super admin can add super admins")
-        return
     if role == "superadmin":
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Super admins belong to the {tenancy.DEFAULT_NAME} tenant only")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"Super admins belong to the {tenancy.DEFAULT_NAME} tenant only")
+
+
+@admin.get("/users/names")
+def user_names(db: Session = Depends(get_db), me: Principal = Depends(require_user)):
+    """Short user list for picking project members; for admins and project admins."""
+    if not me.is_admin and not access.admin_projects(db, me):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins only")
+    return [{"id": u.id, "username": u.username, "name": u.name, "role": u.role}
+            for u in db.scalars(select(User).where(User.active.is_(True)).order_by(User.username)).all()]
 
 
 @admin.get("/users", response_model=list[UserOut], dependencies=[Depends(require_admin)])
@@ -355,9 +404,11 @@ def list_users(db: Session = Depends(get_db)):
 
 
 def _builtin_id(db: Session) -> int | None:
-    if tenancy.tenant_of(db) != tenancy.DEFAULT:
-        return None
-    return db.scalar(select(func.min(User.id)).where(User.role == "superadmin"))
+    """Built-in account: the first super admin in master, the user named like the tenant ID elsewhere."""
+    slug = tenancy.tenant_of(db)
+    if slug == tenancy.DEFAULT:
+        return db.scalar(select(func.min(User.id)).where(User.role == "superadmin"))
+    return db.scalar(select(User.id).where(func.lower(User.username) == slug))
 
 
 def _user_out(user: User, projects, builtin: int | None = None) -> UserOut:
@@ -380,6 +431,7 @@ def _set_access(db: Session, user: User, project_ids: list[int] | None, monitor_
             if (user.id in members) != (p.id in wanted):
                 p.member_ids = sorted(members ^ {user.id})
                 p.contributor_ids = [i for i in (p.contributor_ids or []) if i in p.member_ids]
+                p.admin_ids = [i for i in (p.admin_ids or []) if i in p.member_ids]
     if monitor_ids is not None:
         ids = sorted(set(monitor_ids))
         if len(db.scalars(select(Monitor.id).where(Monitor.id.in_(ids))).all()) != len(ids):
@@ -443,6 +495,7 @@ def export_audit(q: str = "", action: str = "", kind: str = "", username: str = 
 @admin.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def create_user(body: UserCreate, db: Session = Depends(get_db), me: Principal = Depends(require_admin)):
     _unique_username(db, body.username, None)
+    _unique_email(db, body.email, None)
     _check_role(db, me, body.role, None)
     user = User(**body.model_dump(exclude={"password", "project_ids", "monitor_ids", "alert_channels"}),
                 password_hash=hash_password(body.password), must_change_password=True)
@@ -459,10 +512,10 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), me: Principal =
 def update_user(user_id: int, body: UserUpdate, db: Session = Depends(get_db), me: Principal = Depends(require_admin)):
     user = _get(db, User, user_id)
     builtin = _builtin_id(db)
-    if user.id == builtin and (body.username != user.username or body.name != user.name or body.role != user.role
-                               or not body.active):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Super Admin: only email and password can be changed")
-    _unique_username(db, body.username, user.id)
+    if user.id == builtin and (body.username != user.username or body.role != user.role or not body.active):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Built-in account: user name, role and status cannot change")
+    _unique_username(db, body.username, user.id, user.username)
+    _unique_email(db, body.email, user.id)
     _check_role(db, me, body.role, user)
     if user.role == "superadmin" and not me.is_super:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super admin can change a super admin")
@@ -489,7 +542,7 @@ def delete_user(user_id: int, db: Session = Depends(get_db), me: Principal = Dep
     if me.is_self(user.id):
         raise HTTPException(status.HTTP_409_CONFLICT, "You cannot delete yourself")
     if user.id == _builtin_id(db):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Super Admin cannot be deleted")
+        raise HTTPException(status.HTTP_409_CONFLICT, "The built-in account cannot be deleted")
     if user.role in ("admin", "superadmin") and _active_admins(db, user.id) == 0:
         raise HTTPException(status.HTTP_409_CONFLICT, "At least one active admin is required")
     end_all_sessions(db, user.id)
@@ -497,10 +550,15 @@ def delete_user(user_id: int, db: Session = Depends(get_db), me: Principal = Dep
         if user.id in (project.member_ids or []):
             project.member_ids = [i for i in project.member_ids if i != user.id]
             project.contributor_ids = [i for i in (project.contributor_ids or []) if i != user.id]
+            project.admin_ids = [i for i in (project.admin_ids or []) if i != user.id]
     shared = get_setting(db, "features")
     if any(user.id in (rule.get("users") or []) for rule in shared.values()):
         put_setting(db, "features", {k: {**rule, "users": [i for i in rule.get("users") or [] if i != user.id]}
                                      for k, rule in shared.items()})
+    # Details go; history keeps the old name, marked so a new user with the same name is not mixed up
+    db.execute(delete(PushSubscription).where(PushSubscription.user_id == user.id))
+    db.execute(update(LoginEvent).where(LoginEvent.user_id == user.id)
+               .values(user_id=None, username=f"{user.username[:50]} (deleted)"))
     db.delete(user)
     db.commit()
 
@@ -549,24 +607,34 @@ def list_projects(db: Session = Depends(get_db), user: Principal = Depends(requi
 def create_project(body: ProjectIn, db: Session = Depends(get_db)):
     if db.scalar(select(Project).where(Project.name == body.name)):
         raise HTTPException(status.HTTP_409_CONFLICT, "Project name already exists")
-    project = Project(**body.model_dump(exclude={"member_ids", "contributor_ids", "channel_ids"}),
+    project = Project(**body.model_dump(exclude={"member_ids", "contributor_ids", "admin_ids", "channel_ids"}),
                       member_ids=_check_members(db, body.member_ids),
                       channel_ids=_check_channels(db, body.channel_ids))
     project.contributor_ids = sorted(set(body.contributor_ids) & set(project.member_ids))
+    project.admin_ids = sorted(set(body.admin_ids) & set(project.member_ids))
     db.add(project)
     db.commit()
     return _project_out(db, project)
 
 
-@admin.put("/projects/{project_id}", response_model=ProjectOut, dependencies=[Depends(require_admin)])
-def update_project(project_id: int, body: ProjectIn, db: Session = Depends(get_db)):
+@admin.put("/projects/{project_id}", response_model=ProjectOut)
+def update_project(project_id: int, body: ProjectIn, db: Session = Depends(get_db),
+                   me: Principal = Depends(require_user)):
     project = _get(db, Project, project_id)
+    if not me.is_admin:
+        # Project admins change the description and the people; name and alert channels stay with admins
+        if me.id not in (project.admin_ids or []):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can change this")
+        body.name, body.channel_ids, body.email_members = project.name, project.channel_ids, project.email_members
+        if me.id not in body.admin_ids or me.id not in body.member_ids:
+            raise HTTPException(status.HTTP_409_CONFLICT, "You cannot remove yourself as project admin")
     other = db.scalar(select(Project).where(Project.name == body.name))
     if other and other.id != project.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "Project name already exists")
     project.name, project.description, project.email_members = body.name, body.description, body.email_members
     project.member_ids = _check_members(db, body.member_ids)
     project.contributor_ids = sorted(set(body.contributor_ids) & set(project.member_ids))
+    project.admin_ids = sorted(set(body.admin_ids) & set(project.member_ids))
     project.channel_ids = _check_channels(db, body.channel_ids)
     db.commit()
     return _project_out(db, project)
@@ -619,8 +687,6 @@ def save_features(body: FeatureSettings, db: Session = Depends(get_db)):
     for rule in value.values():
         rule["roles"] = [r for r in access.GROUPS if r in rule["roles"]]
         rule["users"] = sorted(set(rule["users"]) & users)
-    if tenancy.tenant_of(db) != tenancy.DEFAULT:
-        value["automation"] = {"roles": [], "users": []}  # jobs live in the admin tenant
     return put_setting(db, "features", value)
 
 
@@ -697,34 +763,3 @@ def clear_stats(db: Session = Depends(get_db)):
     db.execute(update(Monitor).values(fail_count=0))
     db.commit()
     return _db_info(db)
-
-
-# ---------- server (super admin) ----------
-
-def _server_out(value: dict) -> ServerOut:
-    return ServerOut(**value, backup_dir=str(backup.backup_dir()), backups=backup.list_all())
-
-
-@admin.get("/settings/server", response_model=ServerOut, dependencies=[Depends(require_super)])
-def server_settings():
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        return _server_out(get_setting(db, "server"))
-
-
-@admin.put("/settings/server", response_model=ServerOut, dependencies=[Depends(require_super)])
-def save_server(body: ServerSettings):
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        value = put_setting(db, "server", body.model_dump())
-    dnscache.enable(value["dns_cache"])
-    return _server_out(value)
-
-
-@admin.post("/settings/server/backup", response_model=ServerOut, dependencies=[Depends(require_super)])
-async def backup_now():
-    if not backup.supported():
-        raise HTTPException(status.HTTP_409_CONFLICT, "Backups work with SQLite databases only")
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        value = get_setting(db, "server")
-    await asyncio.to_thread(backup.run)
-    await asyncio.to_thread(backup.prune, int(value["backup_keep_days"]))
-    return _server_out(value)

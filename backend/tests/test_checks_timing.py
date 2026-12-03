@@ -136,14 +136,16 @@ def test_security_monitor_over_http_is_f():
 
 
 def test_api_accepts_security_monitor_and_timings(client, su):
-    from app import scheduler, tenancy
+    from conftest import MAIN
+
+    from app import scheduler
     from app.checks import CheckResult
 
     body = {"name": "headers", "type": "security", "target": "https://example.com", "min_grade": "A"}
     m = client.post("/api/monitors", json=body, headers=su).json()
     assert m["min_grade"] == "A" and m["last_timings"] is None
     timings = {"dns": 1.0, "connect": 2.0, "ttfb": 30.0, "total": 40.0}
-    asyncio.run(scheduler.record_result(tenancy.DEFAULT, m["id"], CheckResult(
+    asyncio.run(scheduler.record_result(MAIN, m["id"], CheckResult(
         "degraded", 40.0, "Grade C", timings=timings, findings={"grade": "C", "tls": None, "checks": []})))
     out = client.get(f"/api/monitors/{m['id']}", headers=su).json()
     assert out["last_timings"] == timings and out["security_findings"]["grade"] == "C"

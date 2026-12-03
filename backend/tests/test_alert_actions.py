@@ -1,3 +1,4 @@
+from conftest import MAIN
 from test_features import make_monitor, monitor, record
 
 from app import actions, notifier, tenancy
@@ -7,19 +8,19 @@ from app.models import Incident, Monitor
 def open_incident(client, su, **extra):
     m = make_monitor(client, su, down_after=1, **extra)
     record(m["id"], "down", "refused")
-    with tenancy.session_for(tenancy.DEFAULT) as db:
+    with tenancy.session_for(MAIN) as db:
         incident = db.query(Incident).filter_by(monitor_id=m["id"], resolved_at=None).one()
         return m, incident.id
 
 
 def incident(incident_id):
-    with tenancy.session_for(tenancy.DEFAULT) as db:
+    with tenancy.session_for(MAIN) as db:
         return db.get(Incident, incident_id)
 
 
 def test_valid_token_get_does_not_change_state(client, su):
     m, iid = open_incident(client, su)
-    token = actions.make_token(tenancy.DEFAULT, iid, m["id"], "ack")
+    token = actions.make_token(MAIN, iid, m["id"], "ack")
     r = client.get(f"/api/action/{token}")
     assert r.status_code == 200 and '<form method="post">' in r.text and "<script" not in r.text
     assert incident(iid).acknowledged_at is None
@@ -27,7 +28,7 @@ def test_valid_token_get_does_not_change_state(client, su):
 
 def test_post_ack_via_link(client, su):
     m, iid = open_incident(client, su)
-    r = client.post(f"/api/action/{actions.make_token(tenancy.DEFAULT, iid, m['id'], 'ack')}")
+    r = client.post(f"/api/action/{actions.make_token(MAIN, iid, m['id'], 'ack')}")
     assert r.status_code == 200
     got = incident(iid)
     assert got.acknowledged_at is not None and got.acknowledged_by == "via alert link"
@@ -35,19 +36,19 @@ def test_post_ack_via_link(client, su):
 
 def test_post_snooze_via_link(client, su):
     m, iid = open_incident(client, su)
-    r = client.post(f"/api/action/{actions.make_token(tenancy.DEFAULT, iid, m['id'], 'snooze1h')}")
+    r = client.post(f"/api/action/{actions.make_token(MAIN, iid, m['id'], 'snooze1h')}")
     assert r.status_code == 200
     assert monitor(client, su, m["id"])["snoozed_until"]
 
 
 def test_bad_tokens_are_rejected(client, su, monkeypatch):
     m, iid = open_incident(client, su)
-    good = actions.make_token(tenancy.DEFAULT, iid, m["id"], "ack")
-    expired = actions.make_token(tenancy.DEFAULT, iid, m["id"], "ack", days=-1)
+    good = actions.make_token(MAIN, iid, m["id"], "ack")
+    expired = actions.make_token(MAIN, iid, m["id"], "ack", days=-1)
     body, sig = good.split(".")
     tampered = body[:-2] + ("AA" if body[-2:] != "AA" else "BB") + "." + sig
     wrong_tenant = actions.make_token("no-such-tenant", iid, m["id"], "ack")
-    wrong_monitor = actions.make_token(tenancy.DEFAULT, iid, m["id"] + 999, "ack")
+    wrong_monitor = actions.make_token(MAIN, iid, m["id"] + 999, "ack")
     for token in (expired, tampered, wrong_tenant, wrong_monitor, good + "x", "garbage"):
         assert client.get(f"/api/action/{token}").status_code == 400
         assert client.post(f"/api/action/{token}").status_code == 400
@@ -86,7 +87,7 @@ def test_ack_stops_repeat_alerts(client, su, monkeypatch):
 
     monkeypatch.setattr(notifier, "send", fake_send)
     m, iid = open_incident(client, su, notify_repeat_min=5)
-    with tenancy.session_for(tenancy.DEFAULT) as db:
+    with tenancy.session_for(MAIN) as db:
         db.get(Monitor, m["id"]).last_notified_at = None
         db.commit()
     assert client.post(f"/api/incidents/{iid}/ack", json={}, headers=su).status_code == 200

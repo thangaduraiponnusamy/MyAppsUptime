@@ -3,7 +3,6 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import tenancy
 from .auth import Principal, visible_monitor_ids
 from .config import get_setting
 from .models import Monitor, Project
@@ -13,17 +12,14 @@ GROUPS = ("reader", "contributor")  # roles a feature can be shared with; admins
 FEATURES = {
     "maintenance": "Maintenance",
     "status_pages": "Status pages",
-    "automation": "Automation",  # jobs live in the admin tenant, so only users there can get it
+    "automation": "Automation",
 }
 
 
 def can_use(db: Session, user: Principal, key: str) -> bool:
-    if key == "automation":
-        if user.is_super:
-            return True
-        if user.tenant != tenancy.DEFAULT or user.active != tenancy.DEFAULT or user.is_admin:
-            return False
-    elif user.is_admin:
+    if user.is_super and not user.visiting:
+        return False  # the super admin only manages tenants, unless he opened one
+    if user.is_admin:
         return True
     rule = get_setting(db, "features").get(key) or {}
     return user.role in (rule.get("roles") or []) or user.id in (rule.get("users") or [])
@@ -52,7 +48,16 @@ def edit_projects(db: Session, user: Principal) -> set[int] | None:
     if user.tenant != user.active:
         return set()
     return {p.id for p in db.scalars(select(Project)).all()
-            if user.id in (p.member_ids or []) and (user.role == "contributor" or user.id in (p.contributor_ids or []))}
+            if user.id in (p.member_ids or []) and (user.role == "contributor" or user.id in (p.contributor_ids or [])
+                                                     or user.id in (p.admin_ids or []))}
+
+
+def admin_projects(db: Session, user: Principal) -> set[int]:
+    """Projects where a non-admin is project admin (may change the description and the people)."""
+    if user.is_admin or user.tenant != user.active:
+        return set()
+    return {p.id for p in db.scalars(select(Project)).all()
+            if user.id in (p.member_ids or []) and user.id in (p.admin_ids or [])}
 
 
 def editable_monitors(db: Session, user: Principal) -> set[int] | None:

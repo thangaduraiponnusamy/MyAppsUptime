@@ -1,8 +1,7 @@
-"""Failed sign-ins: log for the super admin, email alerts, unlock. Plus "new device" emails with a "This wasn't me" link."""
+"""Failed sign-ins: log and unlock for tenant admins, email alerts. Plus "new device" emails with a "This wasn't me" link."""
 import asyncio
 import base64
 import hmac
-import ipaddress
 import json
 import logging
 import os
@@ -18,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from . import audit, crypto, notifier, tenancy
 from .actions import _page
-from .auth import ACCOUNT_LOCK_AFTER, ACCOUNT_LOCK_MIN, end_all_sessions, require_super
+from .auth import ACCOUNT_LOCK_AFTER, ACCOUNT_LOCK_MIN, Principal, end_all_sessions, require_admin
 from .config import get_setting
 from .models import BlockedIp, FailedLogin, LoginEvent, User, aware, utcnow
 from .schemas import BlockedIpOut, FailedLoginOut, FailedLoginsOut, IpBlockIn, LockedAccountOut, UnlockIn
@@ -85,13 +84,18 @@ def _local(general: dict, at: datetime) -> str:
     return f"{at.astimezone(zone):%Y-%m-%d %H:%M:%S} ({tz})"
 
 
-def notify_super_admins(key: str, subject: str, lines: list[str]) -> None:
-    config = _mail_config(tenancy.DEFAULT)
+def notify_admins(tenant: str, key: str, subject: str, lines: list[str]) -> None:
+    """Email the admins of the tenant (when known) and the super admins."""
+    config = _mail_config(tenant or tenancy.DEFAULT)
     if config is None:
         return
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        emails = [e for e in db.scalars(select(User.email).where(
-            User.role == "superadmin", User.active.is_(True), User.email.is_not(None))) if e]
+    emails: list[str] = []
+    for slug, role in dict.fromkeys(((tenancy.DEFAULT, "superadmin"),) + (((tenant, "admin"),) if tenant else ())):
+        if not tenancy.exists(slug):
+            continue
+        with tenancy.session_for(slug) as db:
+            emails += [e for e in db.scalars(select(User.email).where(
+                User.role == role, User.active.is_(True), User.email.is_not(None))) if e and e not in emails]
     if not emails or _throttled(key):
         return
     smtp, general = config
@@ -140,86 +144,77 @@ def record_failure(username: str, tenant: str, ip: str, device: str, reason: str
     team = f"team {tenancy.name(tenant)}" if tenant else "no such user"
     where = [f"User name: {name} ({team})", f"IP address: {ip or '-'}", f"Device: {device or '-'}"]
     if locked_now:
-        notify_super_admins(f"user|{name}", f"account {name} locked",
+        notify_admins(tenant, f"user|{name}", f"account {name} locked",
                             [f"The account was locked for {ACCOUNT_LOCK_MIN} minutes after "
                              f"{ACCOUNT_LOCK_AFTER} wrong passwords in a row.", ""] + where)
     # Unknown user names cannot lock, so alert as early as a real account would lock
     elif by_user >= (ALERT_FAILS if tenant else ACCOUNT_LOCK_AFTER):
-        notify_super_admins(f"user|{name}", f"{by_user} failed sign-ins for {name}",
+        notify_admins(tenant, f"user|{name}", f"{by_user} failed sign-ins for {name}",
                             [f"{by_user} failed sign-ins for this user name in the last hour.",
                              f"Last reason: {reason}.", ""] + where)
     # One address trying several user names
     if blocked_now:
         minutes = int(BLOCK_FOR.total_seconds() // 60)
-        notify_super_admins(f"block|{ip}", f"address {ip} blocked",
+        notify_admins(tenant, f"block|{ip}", f"address {ip} blocked",
                             [f"{blocked_now} failed sign-ins in the last {int(BLOCK_WINDOW.total_seconds() // 60)} minutes, "
                              f"so this address may not sign in for {minutes} minutes (super admins still can).",
-                             "Unblock it in Settings > Security if it is yours.", "",
+                             "The admin of the tenant can unblock it in Settings > Security.", "",
                              f"IP address: {ip}", f"Device: {device or '-'}", f"Last user name: {name}"])
     elif by_ip >= ALERT_FAILS and users > 1:
-        notify_super_admins(f"ip|{ip}", f"{by_ip} failed sign-ins from {ip}",
+        notify_admins(tenant, f"ip|{ip}", f"{by_ip} failed sign-ins from {ip}",
                             [f"{by_ip} failed sign-ins for {users} user names from one address in the last hour.", "",
                              f"IP address: {ip}", f"Device: {device or '-'}"])
 
 
-@admin.get("/failed-logins", response_model=FailedLoginsOut, dependencies=[Depends(require_super)])
-def failed_logins(hours: int = 24, start: datetime | None = None, end: datetime | None = None, limit: int = 500):
-    now = utcnow()
+@admin.get("/failed-logins", response_model=FailedLoginsOut)
+def failed_logins(hours: int = 24, start: datetime | None = None, end: datetime | None = None, limit: int = 500,
+                  me: Principal = Depends(require_admin)):
+    """Failed sign-ins, locked accounts and blocked addresses of the admin's own tenant."""
+    now, slug = utcnow(), me.tenant
+    team = tenancy.name(slug)
     since = start or now - timedelta(hours=max(1, min(hours, 24 * 90)))
-    query = select(FailedLogin).where(FailedLogin.created_at >= since)
+    query = select(FailedLogin).where(FailedLogin.created_at >= since, FailedLogin.tenant == slug)
     if end:
         query = query.where(FailedLogin.created_at < end)
-    names = {s: tenancy.name(s) for s in tenancy.slugs(active_only=False)}
     with tenancy.session_for(tenancy.DEFAULT) as db:
         rows = db.scalars(query.order_by(FailedLogin.created_at.desc(), FailedLogin.id.desc())
                           .limit(max(1, min(limit, 5000)))).all()
-        events = [FailedLoginOut.model_validate(r).model_copy(update={"tenant_name": names.get(r.tenant, r.tenant)})
-                  for r in rows]
+        events = [FailedLoginOut.model_validate(r).model_copy(update={"tenant_name": team}) for r in rows]
     locked = []
-    for slug, team in names.items():
-        with tenancy.session_for(slug) as db:
-            for user in db.scalars(select(User).where(User.locked_until > now).order_by(User.username)):
-                if lock_exempt(slug, user):
-                    continue
-                until = aware(user.locked_until)
-                locked.append(LockedAccountOut(username=user.username, tenant=slug, tenant_name=team,
-                                               locked_until=until, reported=until - now > timedelta(days=1)))
+    with tenancy.session_for(slug) as db:
+        for user in db.scalars(select(User).where(User.locked_until > now).order_by(User.username)):
+            until = aware(user.locked_until)
+            locked.append(LockedAccountOut(username=user.username, tenant=slug, tenant_name=team,
+                                           locked_until=until, reported=until - now > timedelta(days=1)))
     with tenancy.session_for(tenancy.DEFAULT) as db:
         db.execute(delete(BlockedIp).where(BlockedIp.until <= now - BLOCK_WINDOW))
         db.commit()
+        mine = _tenant_ips(db, slug)
         blocked = [BlockedIpOut.model_validate(r) for r in db.scalars(
-            select(BlockedIp).where(BlockedIp.until > now).order_by(BlockedIp.ip))]
+            select(BlockedIp).where(BlockedIp.until > now).order_by(BlockedIp.ip)) if r.ip in mine]
     return FailedLoginsOut(events=events, locked=locked, blocked=blocked)
 
 
-@admin.post("/ips/block", dependencies=[Depends(require_super)])
-def block_ip(body: IpBlockIn):
-    try:
-        ip = str(ipaddress.ip_address(body.ip.strip()))
-    except ValueError:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Not a valid IP address")
+def _tenant_ips(db: Session, slug: str) -> set[str]:
+    """Addresses that failed to sign in to this tenant; its admin may unblock only these."""
+    return set(db.scalars(select(FailedLogin.ip).where(FailedLogin.tenant == slug).distinct()).all())
+
+
+@admin.post("/ips/unblock")
+def unblock_ip(body: IpBlockIn, me: Principal = Depends(require_admin)):
+    ip = body.ip.strip()
     with tenancy.session_for(tenancy.DEFAULT) as db:
-        db.merge(BlockedIp(ip=ip, until=utcnow() + timedelta(hours=body.hours), created_at=utcnow(),
-                           reason="blocked by a super admin"))
+        row = db.get(BlockedIp, ip)
+        if row is None or ip not in _tenant_ips(db, me.tenant):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Address not found")
+        row.until = utcnow()
         db.commit()
     return {"ok": True}
 
 
-@admin.post("/ips/unblock", dependencies=[Depends(require_super)])
-def unblock_ip(body: IpBlockIn):
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        row = db.get(BlockedIp, body.ip.strip())
-        if row is not None:
-            row.until = utcnow()
-            db.commit()
-    return {"ok": True}
-
-
-@admin.post("/accounts/unlock", dependencies=[Depends(require_super)])
-def unlock(body: UnlockIn):
-    if not tenancy.exists(body.tenant):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Tenant not found")
-    with tenancy.session_for(body.tenant) as db:
+@admin.post("/accounts/unlock")
+def unlock(body: UnlockIn, me: Principal = Depends(require_admin)):
+    with tenancy.session_for(me.tenant) as db:
         user = db.scalar(select(User).where(func.lower(User.username) == body.username.strip().lower()))
         if user is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
@@ -327,9 +322,9 @@ def not_me(token: str, request: Request):
                      f"This wasn't me link: {done}", user.id)
         db.commit()
         name = user.username
-    notify_super_admins(f"report|{name}", f"{name} reported a sign-in that was not them",
+    notify_admins(slug, f"report|{name}", f"{name} reported a sign-in that was not them",
                         [f"The user clicked \"This wasn't me\" in a new sign-in email: {done}.",
-                         "" if exempt else "Unlock the account in Settings > Security once it is safe.", "",
+                         "" if exempt else "The admin of the tenant can unlock it in Settings > Security.", "",
                          f"User name: {name} (team {tenancy.name(slug)})"])
     text = ("All sessions are signed out. Change your password now." if exempt else
             "All sessions are signed out and the account is locked. Reset your password with \"Forgot password?\" "

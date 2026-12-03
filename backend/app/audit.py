@@ -26,7 +26,7 @@ KINDS = {
 }
 VERBS = {"pause": "paused", "resume": "resumed", "ack": "acknowledged", "snooze": "snoozed", "test": "sent test", "token": "new token",
          "reset-admin": "reset admin", "unlock": "unlocked", "shrink": "shrank", "clear-stats": "cleared stats", "backup": "backed up",
-         "run": "ran", "forget-key": "forgot server key"}
+         "run": "ran", "forget-key": "forgot server key", "password": "set password"}
 METHODS = {"POST": "created", "PUT": "updated", "DELETE": "deleted"}
 
 

@@ -37,10 +37,13 @@ def server():
     if not (UI / "index.html").is_file():
         pytest.skip("Build the UI first: cd frontend && npx ng build")
     data = Path(tempfile.mkdtemp(prefix="mau-e2e-"))
-    DATA["db"] = data / "main.db"
+    DATA["db"] = data / "main.db"  # database of the tenant "main"
     port = _free_port()
-    env = {**os.environ, "DATABASE_URL": f"sqlite:///{(data / 'main.db').as_posix()}", "BACKUP_DIR": str(data / "b"),
-           "TENANT_DATA_DIR": str(data), "STATIC_DIR": str(UI)}
+    # Tests monitor the local test server, which the SSRF guard blocks by default
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{(data / 'master.db').as_posix()}", "BACKUP_DIR": str(data / "b"),
+           "TENANT_DATA_DIR": str(data), "STATIC_DIR": str(UI), "ALLOW_PRIVATE_TARGETS": "true",
+           # Many sign-ins in a short time; keep the brute-force guard out of the way
+           "LOGIN_IP_PER_MIN": "1000", "LOGIN_USER_PER_MIN": "1000", "LOGIN_BLOCK_FAILS": "1000"}
     for name in ("DB_PASSWORD", "DB_PASSWORD_FILE", "API_TOKEN", "SECRET_KEY"):
         env.pop(name, None)
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port)],
@@ -55,15 +58,15 @@ def server():
     else:
         proc.kill()
         pytest.fail("Server did not start")
-    # First sign-in asks for a new password; do that here so the tests start from a normal account
-    token = call(base, "POST", "/api/auth/login", {"username": "admin", "password": "admin"})["token"]
-    call(base, "POST", "/api/auth/password", {"current": "admin", "new": PASSWORD}, token)
-    token = call(base, "POST", "/api/auth/login", {"username": "admin", "password": PASSWORD})["token"]
-    # Tests monitor the local test server, which the SSRF guard blocks by default
-    server = call(base, "GET", "/api/settings/server", token=token)
-    call(base, "PUT", "/api/settings/server", {"backup_enabled": server["backup_enabled"],
-         "backup_keep_days": server["backup_keep_days"], "dns_cache": server["dns_cache"],
-         "allow_private_targets": True, "allowed_cidrs": []}, token)
+    # The super admin creates the tenant "main"; its sign-in user "main" is an admin
+    root = call(base, "POST", "/api/auth/login", {"username": "admin2", "password": "admin"})["token"]
+    call(base, "POST", "/api/auth/password", {"current": "admin", "new": PASSWORD}, root)
+    root = call(base, "POST", "/api/auth/login", {"username": "admin2", "password": PASSWORD})["token"]
+    DATA["root"] = root
+    call(base, "POST", "/api/tenants", {"slug": "main", "name": "Main", "admin_password": "Temp12345"}, root)
+    token = call(base, "POST", "/api/auth/login", {"username": "main", "password": "Temp12345"})["token"]
+    call(base, "POST", "/api/auth/password", {"current": "Temp12345", "new": PASSWORD}, token)
+    token = call(base, "POST", "/api/auth/login", {"username": "main", "password": PASSWORD})["token"]
     yield base, token
     proc.terminate()
     proc.wait(10)
@@ -86,9 +89,9 @@ def page(browser):
     context.close()
 
 
-def sign_in(page, base: str) -> None:
+def sign_in(page, base: str, user: str = "main", heading: str = "Dashboard") -> None:
     page.goto(f"{base}/login")
-    page.locator("input[name=u]").fill("admin")
+    page.locator("input[name=u]").fill(user)
     page.locator("input[name=p]").fill(PASSWORD)
     page.locator("button.btn.primary").click()
-    page.get_by_role("heading", name="Dashboard").wait_for()
+    page.get_by_role("heading", name=heading, exact=True).wait_for()

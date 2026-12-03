@@ -6,7 +6,7 @@ from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
-from conftest import PASSWORD, auth
+from conftest import MAIN, PASSWORD, auth, new_tenant
 import pytest
 from sqlalchemy import select
 
@@ -22,14 +22,19 @@ def monitor(**extra):
     return SimpleNamespace(**{**base, **extra})
 
 
-def server_settings(client, su, **changes):
-    body = {k: v for k, v in client.get("/api/settings/server", headers=su).json().items()
-            if k not in ("backup_dir", "backups")}
-    r = client.put("/api/settings/server", json={**body, **changes}, headers=su)
-    assert r.status_code == 200, r.text
-
-
-# ---------- SSRF guard ----------
+def test_monitor_save_rejects_private_target(client, su, monkeypatch):
+    body = {"name": "intranet", "type": "http", "target": "http://10.20.30.40/health"}
+    r = client.post("/api/monitors", json=body, headers=su)
+    assert r.status_code == 422 and "Blocked by SSRF guard" in r.json()["detail"]
+    monkeypatch.setenv("ALLOW_PRIVATE_TARGETS", "true")
+    r = client.post("/api/monitors", json=body, headers=su)
+    assert r.status_code == 201, r.text
+    client.delete(f"/api/monitors/{r.json()['id']}", headers=su)
+    monkeypatch.delenv("ALLOW_PRIVATE_TARGETS")
+    monkeypatch.setenv("ALLOWED_CIDRS", "10.20.0.0/16")
+    assert client.post("/api/monitors", json=body, headers=su).status_code == 201
+    monkeypatch.delenv("ALLOWED_CIDRS")
+    assert client.post("/api/monitors", json=body, headers=su).status_code == 422
 
 def test_metadata_always_blocked():
     for ip in ("169.254.169.254", "fd00:ec2::254", "::ffff:169.254.169.254"):
@@ -53,24 +58,7 @@ def test_private_blocked_unless_allowed():
     assert r.status == "down" and "Blocked by SSRF guard" in r.message
 
 
-def test_monitor_save_rejects_private_target(client, su):
-    body = {"name": "intranet", "type": "http", "target": "http://10.20.30.40/health"}
-    r = client.post("/api/monitors", json=body, headers=su)
-    assert r.status_code == 422 and "Blocked by SSRF guard" in r.json()["detail"]
-    server_settings(client, su, allow_private_targets=True)
-    try:
-        r = client.post("/api/monitors", json=body, headers=su)
-        assert r.status_code == 201, r.text
-    finally:
-        server_settings(client, su, allow_private_targets=False)
-    client.delete(f"/api/monitors/{r.json()['id']}", headers=su)
-    server_settings(client, su, allowed_cidrs=["10.20.0.0/16"])
-    try:
-        assert client.post("/api/monitors", json=body, headers=su).status_code == 201
-    finally:
-        server_settings(client, su, allowed_cidrs=[])
-    assert client.put("/api/settings/server", json={"allowed_cidrs": ["nope"]}, headers=su).status_code == 422
-
+# ---------- SSRF guard ----------
 
 def test_probe_monitors_not_restricted(client, su):
     probe = client.post("/api/probes", json={"name": "lan-probe"}, headers=su).json()
@@ -105,22 +93,22 @@ def test_every_redirect_hop_is_checked():
 # ---------- login protection and sessions ----------
 
 def test_lockout_after_failed_logins(client, su):
-    body = {"username": "lock-user", "password": "Lock12345", "role": "member"}
+    body = {"username": "lockuser", "password": "Lock12345", "role": "member"}
     assert client.post("/api/users", json=body, headers=su).status_code == 201
-    wrong = {"username": "lock-user", "password": "nope-nope"}
+    wrong = {"username": "lockuser", "password": "nope-nope"}
     for _ in range(3):
         r = client.post("/api/auth/login", json=wrong)
         assert r.status_code == 401
     # Right password, but locked: same generic answer
-    r = client.post("/api/auth/login", json={"username": "lock-user", "password": "Lock12345"})
+    r = client.post("/api/auth/login", json={"username": "lockuser", "password": "Lock12345"})
     assert r.status_code == 401 and r.json()["detail"] == "Wrong user name or password"
-    rows = client.get("/api/audit", params={"username": "lock-user"}, headers=su).json()
+    rows = client.get("/api/audit", params={"username": "lockuser"}, headers=su).json()
     assert [e["action"] for e in rows][:2] == ["sign-in failed", "locked out"]
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        user = db.scalar(select(User).where(User.username == "lock-user"))
+    with tenancy.session_for(MAIN) as db:
+        user = db.scalar(select(User).where(User.username == "lockuser"))
         user.locked_until = utcnow() - timedelta(seconds=1)
         db.commit()
-    assert client.post("/api/auth/login", json={"username": "lock-user", "password": "Lock12345"}).status_code == 200
+    assert client.post("/api/auth/login", json={"username": "lockuser", "password": "Lock12345"}).status_code == 200
 
 
 @pytest.fixture
@@ -131,62 +119,64 @@ def mails(monkeypatch):
                                                                    {"app_url": "https://up.example.com"}))
     monkeypatch.setattr(login_guard, "deliver", lambda smtp, to, subject, body: sent.append((to, subject, body)))
     login_guard._sent.clear()
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        db.scalar(select(User).where(User.username == "admin")).email = "boss@example.com"
+    with tenancy.session_for(MAIN) as db:
+        db.scalar(select(User).where(User.username == "main")).email = "boss@example.com"
         db.commit()
     yield sent
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        db.scalar(select(User).where(User.username == "admin")).email = None
+    with tenancy.session_for(MAIN) as db:
+        db.scalar(select(User).where(User.username == "main")).email = None
         db.commit()
 
 
 def test_super_admin_is_never_locked(client):
     for _ in range(4):
-        assert client.post("/api/auth/login", json={"username": "admin", "password": "wrong-one"}).status_code == 401
-    assert client.post("/api/auth/login", json={"username": "admin", "password": PASSWORD}).status_code == 200
+        assert client.post("/api/auth/login", json={"username": "admin2", "password": "wrong-one"}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "admin2", "password": PASSWORD}).status_code == 200
 
 
 def test_failed_logins_page_alerts_and_unlock(client, su, mails):
-    body = {"username": "guard-user", "password": "Guard12345", "role": "member"}
+    body = {"username": "guarduser", "password": "Guard12345", "role": "member"}
     assert client.post("/api/users", json=body, headers=su).status_code == 201
     for _ in range(5):
-        client.post("/api/auth/login", json={"username": "guard-user", "password": "bad-bad-bad"})
-    mine = [s for to, s, _ in mails if "guard-user" in s]
+        client.post("/api/auth/login", json={"username": "guarduser", "password": "bad-bad-bad"})
+    mine = [s for to, s, _ in mails if "guarduser" in s]
     # Lock email at the 3rd, the 5-in-an-hour email is held back (one per hour per account)
-    assert mine == ["MyAppsUptime security: account guard-user locked"] and mails[0][0] == ["boss@example.com"]
+    assert mine == ["MyAppsUptime security: account guarduser locked"] and mails[0][0] == ["boss@example.com"]
     assert "bad-bad-bad" not in str(mails)
 
     data = client.get("/api/security/failed-logins", headers=su).json()
-    rows = [e for e in data["events"] if e["username"] == "guard-user"]
+    rows = [e for e in data["events"] if e["username"] == "guarduser"]
     assert [e["reason"] for e in rows] == ["locked", "locked", "wrong password", "wrong password", "wrong password"]
-    assert rows[0]["tenant"] == tenancy.DEFAULT and rows[0]["tenant_name"]
-    assert any(a["username"] == "guard-user" and not a["reported"] for a in data["locked"])
-    assert not any(a["username"] == "admin" for a in data["locked"])
+    assert rows[0]["tenant"] == MAIN and rows[0]["tenant_name"]
+    assert any(a["username"] == "guarduser" and not a["reported"] for a in data["locked"])
+    assert not any(a["username"] == "main" for a in data["locked"])
+    other = new_tenant(client, "guardco")
+    assert not [e for e in client.get("/api/security/failed-logins", headers=other).json()["events"]
+                if e["username"] == "guarduser"]  # other tenants do not see it
+    assert client.post("/api/security/accounts/unlock", json={"tenant": MAIN, "username": "guarduser"},
+                       headers=other).status_code == 404
 
     client.post("/api/auth/login", json={"username": "no-such-person", "password": "x"})
     events = client.get("/api/security/failed-logins", headers=su).json()["events"]
-    assert events[0]["username"] == "no-such-person" and events[0]["reason"] == "unknown user"
-    assert not [s for _, s, _ in mails if "no-such-person" in s]
-    for _ in range(2):
-        client.post("/api/auth/login", json={"username": "no-such-person", "password": "x"})
-    assert [s for _, s, _ in mails if "no-such-person" in s] == ["MyAppsUptime security: 3 failed sign-ins for no-such-person"]
+    assert not any(e["username"] == "no-such-person" for e in events)  # unknown users belong to no tenant
+    assert not [s for _, s, _ in mails if "no-such-person" in s]  # only the super admin would get these
 
-    plain = {"username": "guard-member", "password": "Member1234", "role": "member"}
+    plain = {"username": "guardmember", "password": "Member1234", "role": "member"}
     assert client.post("/api/users", json=plain, headers=su).status_code == 201
-    member = client.post("/api/auth/login", json={"username": "guard-member", "password": "Member1234"}).json()["token"]
+    member = client.post("/api/auth/login", json={"username": "guardmember", "password": "Member1234"}).json()["token"]
     assert client.get("/api/security/failed-logins", headers=auth(member)).status_code == 403
-    unlock = {"tenant": tenancy.DEFAULT, "username": "guard-user"}
+    unlock = {"tenant": MAIN, "username": "guarduser"}
     assert client.post("/api/security/accounts/unlock", json=unlock, headers=auth(member)).status_code == 403
     assert client.post("/api/security/accounts/unlock", json=unlock, headers=su).status_code == 200
-    assert client.post("/api/auth/login", json={"username": "guard-user", "password": "Guard12345"}).status_code == 200
-    rows = client.get("/api/audit", params={"q": "guard-user", "kind": "security"}, headers=su).json()
+    assert client.post("/api/auth/login", json={"username": "guarduser", "password": "Guard12345"}).status_code == 200
+    rows = client.get("/api/audit", params={"q": "guarduser", "kind": "security"}, headers=su).json()
     assert rows[0]["action"] == "unlocked"
 
 
 def test_new_device_email_and_not_me_link(client, su, mails):
-    body = {"username": "travel-user", "password": "Travel1234", "role": "member", "email": "t@example.com"}
+    body = {"username": "traveluser", "password": "Travel1234", "role": "member", "email": "t@example.com"}
     assert client.post("/api/users", json=body, headers=su).status_code == 201
-    login = {"username": "travel-user", "password": "Travel1234"}
+    login = {"username": "traveluser", "password": "Travel1234"}
     assert client.post("/api/auth/login", json=login).status_code == 200
     assert client.post("/api/auth/login", json=login).status_code == 200
     assert not [m for m in mails if m[0] == ["t@example.com"]]  # first sign-in and same place: no email
@@ -203,44 +193,42 @@ def test_new_device_email_and_not_me_link(client, su, mails):
     assert client.post(path).status_code == 200
     assert client.get("/api/auth/me", headers=auth(token)).status_code == 401
     assert client.post("/api/auth/login", json=login).status_code == 401
-    assert any("travel-user reported" in s for _, s, _ in mails)
+    assert any("traveluser reported" in s for _, s, _ in mails)
     locked = client.get("/api/security/failed-logins", headers=su).json()["locked"]
-    assert any(a["username"] == "travel-user" and a["reported"] for a in locked)
-    client.post("/api/security/accounts/unlock", json={"tenant": tenancy.DEFAULT, "username": "travel-user"}, headers=su)
+    assert any(a["username"] == "traveluser" and a["reported"] for a in locked)
+    client.post("/api/security/accounts/unlock", json={"tenant": MAIN, "username": "traveluser"}, headers=su)
     assert client.post("/api/auth/login", json=login).status_code == 200
 
 
 def test_ip_block(client, su, mails, monkeypatch):
     monkeypatch.setattr(login_guard, "BLOCK_FAILS", 3)
-    body = {"username": "block-member", "password": "Block12345", "role": "member"}
+    body = {"username": "blockmember", "password": "Block12345", "role": "member"}
     assert client.post("/api/users", json=body, headers=su).status_code == 201
+    other = new_tenant(client, "blockco")
     try:
         for _ in range(3):
-            client.post("/api/auth/login", json={"username": "spray-x", "password": "x"})
+            client.post("/api/auth/login", json={"username": "blockmember", "password": "x"})
         data = client.get("/api/security/failed-logins", headers=su).json()
         assert [b["ip"] for b in data["blocked"]] == ["testclient"]
         assert any("testclient blocked" in s for _, s, _ in mails)
         # Blocked: same answer for everyone, even with the right password
-        for login in ({"username": "block-member", "password": "Block12345"}, {"username": "nobody-y", "password": "x"},
-                      {"username": "admin", "password": "wrong-one"}):
+        for login in ({"username": "blockmember", "password": "Block12345"}, {"username": "nobody-y", "password": "x"},
+                      {"username": "main", "password": "wrong-one"}):
             r = client.post("/api/auth/login", json=login)
             assert r.status_code == 429 and "network" in r.json()["detail"]
         # Super admin with the right password still gets in
-        assert client.post("/api/auth/login", json={"username": "admin", "password": PASSWORD}).status_code == 200
+        assert client.post("/api/auth/login", json={"username": "admin2", "password": PASSWORD}).status_code == 200
         reasons = [e["reason"] for e in client.get("/api/security/failed-logins", headers=su).json()["events"][:3]]
-        assert reasons == ["wrong password", "blocked IP", "blocked IP"]
+        assert reasons == ["blocked IP", "blocked IP", "blocked IP"]
 
-        member = {"username": "block-member", "password": "Block12345"}
+        # Another tenant neither sees nor unblocks the address
+        assert client.get("/api/security/failed-logins", headers=other).json()["blocked"] == []
+        assert client.post("/api/security/ips/unblock", json={"ip": "testclient"}, headers=other).status_code == 404
         assert client.post("/api/security/ips/unblock", json={"ip": "testclient"}, headers=su).status_code == 200
         assert client.get("/api/security/failed-logins", headers=su).json()["blocked"] == []
-        token = client.post("/api/auth/login", json=member).json()["token"]
-        assert client.post("/api/security/ips/block", json={"ip": "1.2.3.4"}, headers=auth(token)).status_code == 403
+        token = client.post("/api/auth/login", json={"username": "blockmember", "password": "Block12345"}).json()["token"]
         assert client.post("/api/security/ips/unblock", json={"ip": "1.2.3.4"}, headers=auth(token)).status_code == 403
-        assert client.post("/api/security/ips/block", json={"ip": "not-an-ip"}, headers=su).status_code == 422
-        assert client.post("/api/security/ips/block", json={"ip": "203.0.113.5", "hours": 2}, headers=su).status_code == 200
-        blocked = client.get("/api/security/failed-logins", headers=su).json()["blocked"]
-        assert [b["ip"] for b in blocked] == ["203.0.113.5"] and blocked[0]["reason"] == "blocked by a super admin"
-        client.post("/api/security/ips/unblock", json={"ip": "203.0.113.5"}, headers=su)
+        assert client.post("/api/security/ips/block", json={"ip": "1.2.3.4"}, headers=su).status_code in (404, 405)
     finally:
         client.post("/api/security/ips/unblock", json={"ip": "testclient"}, headers=su)
 
@@ -254,9 +242,9 @@ def test_login_rate_limit(client, monkeypatch):
 
 
 def test_sessions_list_and_revoke(client, su):
-    body = {"username": "sess-user", "password": "Sess12345", "role": "member"}
+    body = {"username": "sessuser", "password": "Sess12345", "role": "member"}
     assert client.post("/api/users", json=body, headers=su).status_code == 201
-    login = {"username": "sess-user", "password": "Sess12345"}
+    login = {"username": "sessuser", "password": "Sess12345"}
     t1 = client.post("/api/auth/login", json=login, headers={"User-Agent": "Mozilla/5.0 (Windows) Firefox/130"}).json()["token"]
     t2 = client.post("/api/auth/login", json=login).json()["token"]
     t3 = client.post("/api/auth/login", json=login).json()["token"]
@@ -271,7 +259,7 @@ def test_sessions_list_and_revoke(client, su):
     assert client.get("/api/auth/me", headers=auth(t1)).status_code == 200
     assert client.get("/api/auth/me", headers=auth(t2)).status_code == 401
     assert client.get("/api/auth/me", headers=auth(t3)).status_code == 401
-    actions = [e["action"] for e in client.get("/api/audit", params={"username": "sess-user"}, headers=su).json()]
+    actions = [e["action"] for e in client.get("/api/audit", params={"username": "sessuser"}, headers=su).json()]
     assert "session revoked" in actions and "sessions revoked" in actions
 
 
@@ -293,7 +281,7 @@ def test_audit_records_changes_and_masks_secrets(client, su):
     changes = json.loads(updated["changes"])
     assert changes["name"] == ["audit-hook", "audit-hook-2"] and changes["url"] == "changed"
     assert "s3cret" not in json.dumps(rows) and "other" not in updated["changes"]
-    assert updated["tenant"] == tenancy.DEFAULT and updated["user_agent"]
+    assert updated["tenant"] == MAIN and updated["user_agent"]
 
     r = client.post("/api/monitors", json={"name": "audit-url", "type": "http",
                                            "target": "https://bob:pw@site.example.com/x?token=abc"}, headers=su)
@@ -317,18 +305,21 @@ def test_audit_log_is_append_only(client, su):
 
 
 def test_password_change_audit_has_no_passwords(client, su):
-    body = {"username": "pw-audit", "password": "OldPass123", "role": "member"}
+    body = {"username": "pwaudit", "password": "OldPass123", "role": "member"}
     assert client.post("/api/users", json=body, headers=su).status_code == 201
-    token = client.post("/api/auth/login", json={"username": "pw-audit", "password": "OldPass123"}).json()["token"]
+    token = client.post("/api/auth/login", json={"username": "pwaudit", "password": "OldPass123"}).json()["token"]
     r = client.post("/api/auth/password", json={"current": "OldPass123", "new": "NewPass456"}, headers=auth(token))
     assert r.status_code < 300, r.text
-    rows = client.get("/api/audit", params={"username": "pw-audit", "action": "changed password"}, headers=su).json()
+    rows = client.get("/api/audit", params={"username": "pwaudit", "action": "changed password"}, headers=su).json()
     assert rows and "OldPass123" not in json.dumps(rows) and "NewPass456" not in json.dumps(rows)
 
 
 def test_login_events_are_audited(client, su):
+    from app.models import AuditEvent
     client.post("/api/auth/login", json={"username": "nobody-here", "password": "x"})
-    row = client.get("/api/audit", params={"username": "nobody-here"}, headers=su).json()[0]
-    assert (row["action"], row["detail"]) == ("sign-in failed", "unknown user")
+    with tenancy.session_for(tenancy.DEFAULT) as db:  # unknown users belong to no tenant: kept in master
+        row = db.scalars(select(AuditEvent).where(AuditEvent.username == "nobody-here")).first()
+        assert (row.action, row.detail) == ("sign-in failed", "unknown user")
+    assert not client.get("/api/audit", params={"username": "nobody-here"}, headers=su).json()
     rows = client.get("/api/audit", params={"action": "signed in"}, headers=su).json()
     assert rows and all(r["action"] == "signed in" for r in rows)

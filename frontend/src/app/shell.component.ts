@@ -1,20 +1,22 @@
 import { Component, DestroyRef, ElementRef, HostListener, computed, effect, inject, signal, viewChild } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { IsActiveMatchOptions, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { filter } from 'rxjs';
+import { EMPTY, catchError, filter, switchMap, timer } from 'rxjs';
 import { ApiService } from './core/api.service';
 import { AuthService } from './core/auth.service';
-import { FeatureKey, ROLE_LABEL, Tenant } from './core/models';
-import { SelectComponent } from './shared/select.component';
+import { FeatureKey, Notice, ROLE_LABEL } from './core/models';
 import { MonitorStore } from './core/monitor-store.service';
 import { ThemeService } from './core/theme.service';
 import { IconComponent } from './shared/icon.component';
 import { LogoComponent } from './shared/logo.component';
 
+// Info and warning notices can be hidden until the browser tab closes; critical ones stay
+const HIDDEN_KEY = 'hiddenNotices';
+
 @Component({
   selector: 'app-shell',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, IconComponent, LogoComponent, SelectComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, IconComponent, LogoComponent],
   template: `
     <div class="app" [class.nav-open]="navOpen()" [class.collapsed]="collapsed()">
       <header class="mobile-bar">
@@ -34,22 +36,12 @@ import { LogoComponent } from './shared/logo.component';
             <app-icon [name]="collapsed() ? 'chevrons-right' : 'chevrons-left'" [size]="18" />
           </button>
         </div>
-        <div class="tenant-box" [class.visiting]="auth.visiting()" [title]="'Tenant: ' + (auth.user()?.active_tenant_name ?? '')">
+        <div class="tenant-box" [title]="'Tenant: ' + (auth.user()?.active_tenant_name || auth.user()?.tenant_name || '')">
           <app-icon name="globe" [size]="16" />
-          @if (auth.isSuper() && tenants().length > 1) {
-            <app-select class="label" [bare]="true" label="Switch tenant" [options]="tenantOptions()"
-              [value]="auth.user()?.active_tenant ?? null" (valueChange)="auth.switchTenant($event)" />
-          } @else {
-            <span class="label">{{ auth.user()?.active_tenant_name }}</span>
-          }
+          <span class="label">{{ auth.user()?.active_tenant_name || auth.user()?.tenant_name }}</span>
         </div>
-        @if (auth.visiting()) {
-          <button class="btn sm back-home" (click)="auth.switchTenant(null)" title="Back to Admin">
-            <app-icon name="chevrons-left" [size]="16" /> <span class="label">Back to Admin</span>
-          </button>
-        }
-        <div class="nav-caption">Monitoring</div>
-        @for (item of nav; track item.path) {
+        @if (!auth.onMaster()) { <div class="nav-caption">Monitoring</div> }
+        @for (item of nav(); track item.path) {
           @if (item.caption) { <div class="nav-caption">{{ item.caption }}</div> }
           @if (!item.feature || auth.has(item.feature)) {
           <a class="nav-link" [routerLink]="linkOf(item.path)" routerLinkActive="active" [title]="item.label"
@@ -95,7 +87,25 @@ import { LogoComponent } from './shared/logo.component';
           </button>
         </div>
       }
-      <main class="main"><router-outlet /></main>
+      <main class="main">
+        @if (auth.visiting()) {
+          <div class="notice-bar info" role="status">
+            <app-icon name="info" [size]="18" />
+            <span class="nb-text">You are working inside tenant <b>{{ auth.user()?.active_tenant_name }}</b> as super admin.</span>
+            <button type="button" class="btn sm" (click)="auth.switchTenant(null)">Back to master</button>
+          </div>
+        }
+        @for (n of shownNotices(); track n.id) {
+          <div [class]="'notice-bar ' + n.severity" [attr.role]="n.severity === 'critical' ? 'alert' : 'status'">
+            <app-icon [name]="n.severity === 'info' ? 'info' : 'alert'" [size]="18" />
+            <span class="nb-text">{{ n.message }}</span>
+            @if (n.severity !== 'critical') {
+              <button type="button" class="nb-close" (click)="hideNotice(n)" aria-label="Hide this notice" title="Hide">&times;</button>
+            }
+          </div>
+        }
+        <router-outlet />
+      </main>
     </div>
   `,
 })
@@ -116,7 +126,7 @@ export class ShellComponent {
   readonly subMatch: IsActiveMatchOptions = { paths: 'subset', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored' };
 
   // Admins have every feature; others get the ones an admin shared in Settings > Features
-  readonly nav: { path: string; label: string; icon: string; feature?: FeatureKey; caption?: string }[] = [
+  private readonly tenantNav: { path: string; label: string; icon: string; feature?: FeatureKey; caption?: string }[] = [
     { path: '/', label: 'Dashboard', icon: 'grid' },
     { path: '/activity', label: 'Alerts', icon: 'history' },
     { path: '/incidents', label: 'Incidents', icon: 'alert' },
@@ -125,10 +135,16 @@ export class ShellComponent {
     { path: '/automation', label: 'Automation', icon: 'server', feature: 'automation', caption: 'Manage' },
     { path: '/settings', label: 'Settings', icon: 'cog' },
   ];
+  // The super admin only manages tenants and platform notices
+  private readonly superNav: { path: string; label: string; icon: string; feature?: FeatureKey; caption?: string }[] = [
+    { path: '/settings/tenants', label: 'Tenants', icon: 'globe', caption: 'Platform' },
+    { path: '/settings/notices', label: 'Platform notices', icon: 'bell' },
+  ];
+  nav = computed(() => (this.auth.onMaster() ? this.superNav : this.tenantNav));
 
-  // Only super admins manage servers; others with Automation open the jobs
+  // Admins manage servers; others with Automation open the jobs
   linkOf(path: string): string {
-    return path === '/automation' && !this.auth.isSuper() ? '/automation/jobs' : path;
+    return path === '/automation' && !this.auth.isAdmin() ? '/automation/jobs' : path;
   }
 
   initials = computed(() => {
@@ -144,8 +160,19 @@ export class ShellComponent {
     return u?.name?.toLowerCase() === role.toLowerCase() ? '@' + u.username : role;
   });
   role = computed(() => ROLE_LABEL[this.auth.user()?.role ?? ''] ?? '');
-  tenants = signal<Tenant[]>([]);
-  tenantOptions = computed(() => this.tenants().map((t) => ({ id: t.slug as string | null, label: t.name + (t.active ? '' : ' (disabled)') })));
+
+  notices = signal<Notice[]>([]);
+  private hidden = signal<string[]>(JSON.parse(sessionStorage.getItem(HIDDEN_KEY) ?? '[]'));
+  shownNotices = computed(() => this.notices().filter((n) => n.severity === 'critical' || !this.hidden().includes(this.noticeKey(n))));
+
+  private noticeKey(n: Notice): string {
+    return `${n.id}:${n.message}`;
+  }
+
+  hideNotice(n: Notice): void {
+    this.hidden.update((h) => [...h, this.noticeKey(n)]);
+    sessionStorage.setItem(HIDDEN_KEY, JSON.stringify(this.hidden()));
+  }
 
   menuOpen = signal(false);
   menuPos = signal({ left: 0, bottom: 0, width: 240 });
@@ -212,7 +239,12 @@ export class ShellComponent {
         this.navOpen.set(false);
         this.menuOpen.set(false);
       });
-    if (this.auth.isSuper()) this.api.tenants().subscribe((t) => this.tenants.set(t));
+    // Platform notices from the super admin, refreshed like the dashboard
+    toObservable(this.auth.refreshMs).pipe(
+      switchMap((ms) => timer(0, ms)),
+      switchMap(() => this.api.currentNotices().pipe(catchError(() => EMPTY))),
+      takeUntilDestroyed(),
+    ).subscribe((n) => this.notices.set(n));
 
     // Phones show table rows as cards; each cell gets its column name as a label (see styles.css)
     const host = inject(ElementRef<HTMLElement>).nativeElement as HTMLElement;

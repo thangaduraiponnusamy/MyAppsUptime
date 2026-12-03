@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import shutil
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -139,6 +140,8 @@ MIGRATIONS: list[tuple[int, str, list[str]]] = [
      ["UPDATE audit_events SET changes = '' WHERE kind = 'account' AND changes != ''"]),
     (6, "members are now readers",
      ["UPDATE users SET role = 'reader' WHERE role = 'member'"]),
+    (7, "unique id for every user across tenants",
+     ["CREATE UNIQUE INDEX IF NOT EXISTS ix_users_uid ON users (uid)"]),
 ]
 
 
@@ -212,3 +215,6 @@ def upgrade_schema(eng=None) -> None:
                 log.info("Added column %s.%s", table.name, column.name)
     _run_migrations(eng, had_tables)
     _encrypt_existing(eng)
+    with eng.begin() as conn:  # users from older versions get their unique id
+        for (row_id,) in conn.execute(text("SELECT id FROM users WHERE uid IS NULL OR uid = ''")).all():
+            conn.execute(text("UPDATE users SET uid = :u WHERE id = :i"), {"u": uuid.uuid4().hex, "i": row_id})

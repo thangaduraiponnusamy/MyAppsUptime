@@ -4,7 +4,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from conftest import auth
+from conftest import auth, new_tenant
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -16,48 +16,36 @@ CONF = {"enabled": True, "domain": "team.eu.auth0.com", "client_id": "abc123", "
 
 @pytest.fixture(scope="module")
 def org(client):
-    su = auth(client.token)
-    body = {"slug": "ssoorg", "name": "SSO Org", "admin_username": "sso-admin", "admin_password": "Sso123456"}
-    assert client.post("/api/tenants", json=body, headers=su).status_code == 201
-    as_org = auth(client.token, "ssoorg")
-    r = client.post("/api/users", json={"username": "sso-user", "email": "Ann@Example.com", "password": "User12345"},
+    as_org = new_tenant(client, "ssoorg")
+    r = client.post("/api/users", json={"username": "ssouser", "email": "Ann@Example.com", "password": "User12345"},
                     headers=as_org)
     assert r.status_code == 201
     return as_org
 
 
-def test_settings_keep_secret_hidden(client, org):
-    su = auth(client.token)
+@pytest.fixture
+def auth0(monkeypatch):
+    for key, name in sso.ENV.items():
+        monkeypatch.setenv(name, CONF[key])
+
+
+def test_settings_come_from_env(client, org, monkeypatch):
     assert client.get("/api/auth/sso").json() == {"enabled": False}
-    bad = client.put("/api/settings/auth0", json={**CONF, "client_secret": None}, headers=su)
-    assert bad.status_code == 422  # cannot turn on without a secret
-    r = client.put("/api/settings/auth0", json={**CONF, "domain": "https://Team.eu.auth0.com/"}, headers=su)
-    assert r.status_code == 200
-    out = r.json()
-    assert out["domain"] == "team.eu.auth0.com" and out["has_secret"] is True and "client_secret" not in out
-    assert out["callback_url"].endswith("/api/auth/sso/callback") and out["login_url"].endswith("/login")
-    assert out["logout_url"].endswith("/") and out["origin"] and not out["origin"].endswith("/")
+    monkeypatch.setenv("AUTH0_DOMAIN", "https://Team.eu.auth0.com/")
+    monkeypatch.setenv("AUTH0_CLIENT_ID", "abc123")
+    assert client.get("/api/auth/sso").json() == {"enabled": False}  # no secret yet
+    monkeypatch.setenv("AUTH0_CLIENT_SECRET", "s3cret")
+    monkeypatch.setenv("AUTH0_LABEL", "Sign in with Company SSO")
+    # Common for all tenants and shows no tenant
+    assert client.get("/api/auth/sso").json() == {"enabled": True, "label": "Sign in with Company SSO"}
     r = client.get("/api/auth/sso/logout", follow_redirects=False)
     url = urlsplit(r.headers["location"])
     q = {k: v[0] for k, v in parse_qs(url.query).items()}
     assert url.netloc == "team.eu.auth0.com" and url.path == "/v2/logout"
     assert q["client_id"] == "abc123" and q["returnTo"].endswith("/")
-    # None keeps the saved secret
-    assert client.put("/api/settings/auth0", json={**CONF, "client_secret": None}, headers=su).json()["has_secret"]
-    # Common for all tenants and shows no tenant
-    assert client.get("/api/auth/sso").json() == {"enabled": True, "label": "Sign in with Company SSO"}
-    tenant_admin = client.post("/api/auth/login", json={"username": "sso-admin", "password": "Sso123456"}).json()["token"]
-    client.post("/api/auth/password", json={"current": "Sso123456", "new": "Sso1234567"}, headers=auth(tenant_admin))
-    assert client.get("/api/settings/auth0", headers=auth(tenant_admin)).status_code == 403
-    assert client.put("/api/settings/auth0", json={**CONF, "domain": "not a domain"}, headers=su).status_code == 422
-
-
-def test_settings_need_admin(client, org):
-    token = client.post("/api/auth/login", json={"username": "sso-user", "password": "User12345"}).json()["token"]
-    client.post("/api/auth/password", json={"current": "User12345", "new": "User123456"}, headers=auth(token))
-    assert client.get("/api/settings/auth0", headers=auth(token)).status_code == 403
-    assert client.put("/api/settings/auth0", json=CONF, headers=auth(token)).status_code == 403
-    assert client.get("/api/settings/auth0").status_code == 401
+    # No settings page any more
+    assert client.get("/api/settings/auth0", headers=org).status_code in (404, 405)
+    assert client.put("/api/settings/auth0", json=CONF, headers=auth(client.root)).status_code in (403, 404, 405)
 
 
 def _start(client) -> tuple[dict, str]:
@@ -71,8 +59,7 @@ def _start(client) -> tuple[dict, str]:
     return q, r.cookies.get(sso.STATE_COOKIE)
 
 
-def test_login_flow_matches_user_by_email(client, org, monkeypatch):
-    client.put("/api/settings/auth0", json=CONF, headers=auth(client.token))
+def test_login_flow_matches_user_by_email(client, org, auth0, monkeypatch):
     q, cookie = _start(client)
     assert cookie
     seen = {}
@@ -88,12 +75,11 @@ def test_login_flow_matches_user_by_email(client, org, monkeypatch):
     assert seen == {"code": "c1", "nonce": q["nonce"]}
     token = parse_qs(r.headers["location"].split("#", 1)[1])["sso"][0]
     me = client.get("/api/auth/me", headers=auth(token)).json()
-    assert me["username"] == "sso-user" and me["tenant"] == "ssoorg"  # found in its own tenant
+    assert me["username"] == "ssouser" and me["tenant"] == "ssoorg"  # found in its own tenant
     client.cookies.clear()
 
 
-def test_callback_rejects_bad_state_and_unknown_email(client, org, monkeypatch):
-    client.put("/api/settings/auth0", json=CONF, headers=auth(client.token))
+def test_callback_rejects_bad_state_and_unknown_email(client, org, auth0, monkeypatch):
     monkeypatch.setattr(sso, "_exchange", lambda *a: {"email": "nobody@example.com", "email_verified": True})
     # no cookie
     r = client.get("/api/auth/sso/callback", params={"code": "c", "state": "x"}, follow_redirects=False)

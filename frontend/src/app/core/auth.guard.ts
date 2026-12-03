@@ -15,14 +15,26 @@ export const authGuard: CanActivateFn = (_, state) => {
   );
 };
 
+/** On master the super admin only has tenants, platform notices and his own account. */
+export const tenantGuard: CanActivateFn = () => {
+  const auth = inject(AuthService);
+  return !auth.onMaster() || inject(Router).createUrlTree(['/settings/tenants']);
+};
+
 export const adminGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
   return auth.isAdmin() || inject(Router).createUrlTree(['/']);
 };
 
+/** Admins and project admins. */
+export const projectGuard: CanActivateFn = () => {
+  const auth = inject(AuthService);
+  return auth.isAdmin() || auth.adminProjects().length > 0 || inject(Router).createUrlTree(['/']);
+};
+
 export const superGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
-  return auth.isSuper() || inject(Router).createUrlTree(['/']);
+  return auth.onMaster() || inject(Router).createUrlTree(['/']);
 };
 
 /** Admins, or users an admin shared this feature with. */

@@ -1,8 +1,8 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import {
-  AdminDefaults, AlertEvent, Auth0Settings, AuditEvent, AuditFilter, BlockedIp, Channel, DashboardData, DatabaseInfo, ExportData, FailedLogin, GeneralSettings, Heartbeat, Incident, LockedAccount, LoginEvent, Maintenance, Monitor, MonitorInput,
-  Probe, Project, PublicStatus, ServerSettings, SessionInfo, SmtpSettings, Stats, StatusPage, Summary, Tenant, TenantCreate, User,
+  AdminDefaults, AlertEvent, AuditEvent, AuditFilter, BlockedIp, Channel, DashboardData, DatabaseInfo, ExportData, FailedLogin, GeneralSettings, Heartbeat, Incident, LockedAccount, LoginEvent, Maintenance, Monitor, MonitorInput,
+  Notice, Probe, Project, PublicStatus, SessionInfo, SmtpSettings, Stats, StatusPage, Summary, Tenant, TenantCreate, User, UserName,
   Machine, VmJob, VmJobRun, FeatureSettings,
 } from './models';
 
@@ -76,6 +76,8 @@ export class ApiService {
   }
 
   users() { return this.http.get<User[]>(`${this.base}/users`); }
+  /** Short user list for project admins (who cannot open Users). */
+  userNames() { return this.http.get<UserName[]>(`${this.base}/users/names`); }
   createUser(body: User) { return this.http.post<User>(`${this.base}/users`, body); }
   updateUser(id: number, body: User) { return this.http.put<User>(`${this.base}/users/${id}`, body); }
   deleteUser(id: number) { return this.http.delete<void>(`${this.base}/users/${id}`); }
@@ -93,14 +95,11 @@ export class ApiService {
     const params = Object.fromEntries(Object.entries(range).filter(([, v]) => v !== undefined)) as Record<string, string | number>;
     return this.http.get<{ events: FailedLogin[]; locked: LockedAccount[]; blocked: BlockedIp[] }>(`${this.base}/security/failed-logins`, { params });
   }
-  blockIp(ip: string, hours: number) {
-    return this.http.post<void>(`${this.base}/security/ips/block`, { ip, hours });
-  }
   unblockIp(ip: string) {
     return this.http.post<void>(`${this.base}/security/ips/unblock`, { ip });
   }
-  unlockAccount(tenant: string, username: string) {
-    return this.http.post<void>(`${this.base}/security/accounts/unlock`, { tenant, username });
+  unlockAccount(username: string) {
+    return this.http.post<void>(`${this.base}/security/accounts/unlock`, { username });
   }
 
   tenants() { return this.http.get<Tenant[]>(`${this.base}/tenants`); }
@@ -109,6 +108,19 @@ export class ApiService {
     return this.http.put<Tenant>(`${this.base}/tenants/${slug}`, body);
   }
   deleteTenant(slug: string) { return this.http.delete<void>(`${this.base}/tenants/${slug}`); }
+  setTenantPassword(slug: string, password: string, must_change: boolean) {
+    return this.http.put<Tenant>(`${this.base}/tenants/${slug}/password`, { password, must_change });
+  }
+  tenantSettings() { return this.http.get<{ open_tenants: boolean }>(`${this.base}/tenants/settings`); }
+  saveTenantSettings(body: { open_tenants: boolean }) {
+    return this.http.put<{ open_tenants: boolean }>(`${this.base}/tenants/settings`, body);
+  }
+
+  currentNotices() { return this.http.get<Notice[]>(`${this.base}/platform/notices/current`); }
+  notices() { return this.http.get<Notice[]>(`${this.base}/platform/notices`); }
+  createNotice(body: Notice) { return this.http.post<Notice>(`${this.base}/platform/notices`, body); }
+  updateNotice(id: number, body: Notice) { return this.http.put<Notice>(`${this.base}/platform/notices/${id}`, body); }
+  deleteNotice(id: number) { return this.http.delete<void>(`${this.base}/platform/notices/${id}`); }
 
   general() { return this.http.get<GeneralSettings>(`${this.base}/settings/general`); }
   saveGeneral(body: GeneralSettings) { return this.http.put<GeneralSettings>(`${this.base}/settings/general`, body); }
@@ -118,14 +130,9 @@ export class ApiService {
   smtp() { return this.http.get<SmtpSettings>(`${this.base}/settings/smtp`); }
   saveSmtp(body: SmtpSettings) { return this.http.put<SmtpSettings>(`${this.base}/settings/smtp`, body); }
   testSmtp(to: string) { return this.http.post<{ sent: boolean }>(`${this.base}/settings/smtp/test`, { to }); }
-  auth0() { return this.http.get<Auth0Settings>(`${this.base}/settings/auth0`); }
-  saveAuth0(body: Auth0Settings) { return this.http.put<Auth0Settings>(`${this.base}/settings/auth0`, body); }
   database() { return this.http.get<DatabaseInfo>(`${this.base}/settings/database`); }
   shrinkDatabase() { return this.http.post<DatabaseInfo>(`${this.base}/settings/database/shrink`, {}); }
   clearStats() { return this.http.post<DatabaseInfo>(`${this.base}/settings/database/clear-stats`, {}); }
-  server() { return this.http.get<ServerSettings>(`${this.base}/settings/server`); }
-  saveServer(body: ServerSettings) { return this.http.put<ServerSettings>(`${this.base}/settings/server`, body); }
-  backupNow() { return this.http.post<ServerSettings>(`${this.base}/settings/server/backup`, {}); }
 
   machines() { return this.http.get<Machine[]>(`${this.base}/machines`); }
   createMachine(body: Machine) { return this.http.post<Machine>(`${this.base}/machines`, body); }

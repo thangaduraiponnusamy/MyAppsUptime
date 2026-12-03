@@ -8,6 +8,7 @@ import paramiko
 import pytest
 
 from app import vms
+from conftest import MAIN
 from sftp_stub import SftpStub
 
 M, J = "/api/machines", "/api/vm-jobs"
@@ -57,7 +58,7 @@ def add_machine(client, su, stub, name="vm", trust=True, **kw):
 def wait(client, su, job_id, run_id):
     for _ in range(300):
         r = client.get(f"{J}/{job_id}/runs/{run_id}", headers=su).json()
-        if r["status"] != "running" and job_id not in vms._running:
+        if r["status"] != "running" and (MAIN, job_id) not in vms._running:
             return r
         time.sleep(0.1)
     raise AssertionError("job did not finish")
@@ -118,7 +119,7 @@ def test_command_job_steps_stop_at_failure(client, su, stubs, clean):
     r = run(client, su, job["id"])
     assert r["status"] == "failed" and "[exit 3] stopped" in r["output"] and "Failed on 2 of 2" in r["summary"]
     assert "echo never" not in a.auth.commands
-    assert clean == [("Job update", "down", r["summary"])]
+    assert clean == [(MAIN, "Job update", "down", r["summary"])]
     listed = client.get(J, headers=su).json()[0]
     assert listed["status"] == "failed" and listed["last"]["id"] == r["id"]
     assert len(client.get(f"{J}/{job['id']}/runs", headers=su).json()) == 2
@@ -170,7 +171,8 @@ def test_backup_between_machines_with_key(client, su, stubs, key):
     assert r["status"] == "failed" and "not found" in r["summary"]
 
 
-def test_app_backup_to_this_server(client, su, tmp_path):
+def test_app_backup_to_this_server(client, su, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCAL_COMMANDS", MAIN)
     local = client.post(M, json={"name": "This server", "local": True}, headers=su).json()
     assert local["local"] and client.post(f"{M}/{local['id']}/test", headers=su).json()["status"] == "up"
     assert client.post(M, json={"name": "again", "local": True}, headers=su).status_code == 409
@@ -186,7 +188,8 @@ def test_app_backup_to_this_server(client, su, tmp_path):
 
 
 @pytest.mark.parametrize("fmt", ["zip", "tar", "folder"])
-def test_backup_archive_formats(client, su, stubs, tmp_path, fmt):
+def test_backup_archive_formats(client, su, stubs, tmp_path, fmt, monkeypatch):
+    monkeypatch.setenv("LOCAL_COMMANDS", "true")
     src = stubs("src")
     (src.root / "data" / "sub").mkdir(parents=True)
     (src.root / "data" / "a.txt").write_text("hello")
@@ -247,13 +250,20 @@ def test_machine_input_rules(client, su):
 
 
 def test_local_commands_need_opt_in(client, su, monkeypatch):
-    local = client.post(M, json={"name": "This server", "local": True}, headers=su).json()
-    body = {"name": "here", "machine_ids": [local["id"]], "steps": ["echo local-ok"]}
+    this = {"name": "This server", "local": True}
     monkeypatch.delenv("LOCAL_COMMANDS", raising=False)
-    r = client.post(J, json=body, headers=su)
-    assert r.status_code == 422 and "LOCAL_COMMANDS" in r.json()["detail"]
-    monkeypatch.setenv("LOCAL_COMMANDS", "true")
+    r = client.post(M, json=this, headers=su)
+    assert r.status_code == 403 and "LOCAL_COMMANDS" in r.json()["detail"]
+    monkeypatch.setenv("LOCAL_COMMANDS", "other-tenant")
+    assert client.post(M, json=this, headers=su).status_code == 403
+    monkeypatch.setenv("LOCAL_COMMANDS", f"other-tenant, {MAIN}")
+    local = client.post(M, json=this, headers=su).json()
+    body = {"name": "here", "machine_ids": [local["id"]], "steps": ["echo local-ok"]}
     job = client.post(J, json=body, headers=su).json()
+    monkeypatch.delenv("LOCAL_COMMANDS")
+    r = client.post(J, json={**body, "name": "there"}, headers=su)
+    assert r.status_code == 422 and "LOCAL_COMMANDS" in r.json()["detail"]
+    monkeypatch.setenv("LOCAL_COMMANDS", MAIN)
     r = run(client, su, job["id"])
     assert r["status"] == "ok" and "local-ok" in r["output"]
 
@@ -264,7 +274,7 @@ def test_schedule_due(client, su, stubs, monkeypatch):
                       headers=su).json()
     monkeypatch.setattr(vms, "_checked", datetime(2026, 1, 1, 2, 58))
     assert vms.due_jobs(datetime(2026, 1, 1, 2, 59)) == []
-    assert vms.due_jobs(datetime(2026, 1, 1, 3, 0)) == [job["id"]]
+    assert vms.due_jobs(datetime(2026, 1, 1, 3, 0)) == [(MAIN, job["id"])]
     assert vms.due_jobs(datetime(2026, 1, 1, 3, 0)) == []  # once per minute
     client.put(f"{J}/{job['id']}", json={"name": "s", "machine_ids": [m["id"]], "steps": ["echo x"],
                                          "schedule": "0 3 * * *", "enabled": False}, headers=su)

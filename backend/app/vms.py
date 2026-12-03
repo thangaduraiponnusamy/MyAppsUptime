@@ -26,21 +26,20 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select
 
 from . import access, backup, notifier, tenancy
-from .auth import Principal, require_super, require_user
-from .config import get_setting
+from .auth import Principal, require_admin, require_user
 from .models import Machine, NotificationChannel, Project, VmJob, VmJobRun, aware, utcnow
 
 log = logging.getLogger(__name__)
-machines_api = APIRouter(prefix="/api/machines", dependencies=[Depends(require_super)])
-# Super admins see every job; users the Automation feature is shared with see jobs of their projects
+machines_api = APIRouter(prefix="/api/machines")
+# Tenant admins see every job of their tenant; users the Automation feature is shared with see jobs of their projects
 jobs_api = APIRouter(prefix="/api/vm-jobs")
 
 HOST = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 SECRET_FIELDS = ("password", "private_key", "key_passphrase")
 MAX_OUTPUT = 50_000
 KEEP_RUNS = 50
-_running: set[int] = set()
-_checking: set[int] = set()
+_running: set[tuple[str, int]] = set()  # (tenant, job id)
+_checking: set[tuple[str, int]] = set()  # (tenant, machine id)
 _guard = threading.Lock()
 _checked: datetime | None = None
 
@@ -49,13 +48,20 @@ class VmError(Exception):
     pass
 
 
-def local_commands() -> bool:
-    """Commands on this server itself are off unless the operator allows them."""
-    return os.getenv("LOCAL_COMMANDS", "").lower() in ("1", "true", "yes")
+def local_commands(slug: str) -> bool:
+    """This server itself (commands, its files, the app backup) is off unless the operator allows it:
+    LOCAL_COMMANDS=true for every tenant, or a comma list of tenant IDs."""
+    value = os.getenv("LOCAL_COMMANDS", "").strip().lower()
+    if value in ("1", "true", "yes"):
+        return True
+    return tenancy.canonical(slug) in {s.strip() for s in value.split(",") if s.strip()}
 
 
-def _db():
-    return tenancy.session_for(tenancy.DEFAULT)
+LOCAL_OFF = "This server is off for your tenant (the operator sets LOCAL_COMMANDS to allow it)"
+
+
+def _db(slug: str):
+    return tenancy.session_for(slug)
 
 
 # ---------- cron ----------
@@ -169,7 +175,7 @@ class JobIn(BaseModel):
     alert: bool = True
     machine_ids: list[int] = Field(default_factory=list, max_length=50)
     steps: list[str] = Field(default_factory=list, max_length=30)
-    source: Literal["paths", "app"] = "paths"
+    source: Literal["paths", "app"] = "paths"  # app = the MyAppsUptime backup, needs LOCAL_COMMANDS
     source_id: int | None = None
     paths: list[str] = Field(default_factory=list, max_length=50)
     dest_id: int | None = None
@@ -262,7 +268,7 @@ def job_out(db, job: VmJob) -> dict:
     last = db.scalars(select(VmJobRun).where(VmJobRun.job_id == job.id).order_by(VmJobRun.id.desc()).limit(1)).first()
     return {**{c.name: getattr(job, c.name) for c in VmJob.__table__.columns}, "last_run": aware(job.last_run),
             "next_run": _next(job),
-            "running": job.id in _running, "last": run_out(last) if last else None}
+            "running": (tenancy.tenant_of(db), job.id) in _running, "last": run_out(last) if last else None}
 
 
 # ---------- SSH ----------
@@ -354,15 +360,15 @@ def _mkdirs(sftp: paramiko.SFTPClient, path: str) -> None:
 
 # ---------- machines ----------
 
-def check_machine(machine_id: int, trust_new: bool = False) -> Machine:
+def check_machine(slug: str, machine_id: int, trust_new: bool = False) -> Machine:
     """Sign in once; updates status (and stores the server key on first trust)."""
-    with _db() as db:
+    with _db(slug) as db:
         m = db.get(Machine, machine_id)
         if m is None:
             raise VmError("Server not found")
         before = m.status
         if m.local:
-            ok, msg = True, "This server"
+            ok, msg = (True, "This server") if local_commands(slug) else (False, LOCAL_OFF)
         else:
             try:
                 client, host_key = connect(m, trust_new)
@@ -377,7 +383,7 @@ def check_machine(machine_id: int, trust_new: bool = False) -> Machine:
         db.refresh(m)
         db.expunge(m)
     if before in ("up", "down") and before != m.status:
-        alert(f"Server {m.name}", m.status, msg)
+        alert(slug, f"Server {m.name}", m.status, msg)
     if not ok and trust_new:
         raise VmError(msg)
     return m
@@ -415,8 +421,8 @@ def _run_command(db, job: VmJob, out: _Log) -> tuple[bool, str]:
         client = None
         try:
             if m.local:
-                if not local_commands():
-                    raise VmError("Commands on this server are off (set LOCAL_COMMANDS=true to allow them)")
+                if not local_commands(tenancy.tenant_of(db)):
+                    raise VmError(LOCAL_OFF)
                 runner = _exec_local
             else:
                 client, _ = connect(m)
@@ -534,8 +540,11 @@ def _arc(path: str) -> str:
 
 def _pack(db, job: VmJob, target: Path, out: _Log) -> int:
     count = 0
+    allowed = local_commands(tenancy.tenant_of(db))
     with _Archive(target, job.archive or "tar.gz") as tar:
         if job.source == "app":
+            if not allowed:
+                raise VmError(LOCAL_OFF)
             if not backup.supported():
                 raise VmError("MyAppsUptime backups work with SQLite databases only")
             if backup.due():
@@ -548,6 +557,8 @@ def _pack(db, job: VmJob, target: Path, out: _Log) -> int:
             raise VmError("The server to copy from was deleted")
         out.add(f"Reading from {src.name}\n")
         if src.local:
+            if not allowed:
+                raise VmError(LOCAL_OFF)
             for p in job.paths:
                 path = Path(p)
                 if not path.exists():
@@ -596,6 +607,8 @@ def _deliver(db, job: VmJob, local: Path, name: str, out: _Log) -> None:
     pattern = re.compile(rf"^{re.escape(_slug(job.name, job.id))}-\d{{4}}-\d{{2}}-\d{{2}}_\d{{6}}(\.(tar\.gz|tar|zip))?$")
     out.add(f"Writing to {dest.name}:{job.dest_dir}/{name}\n")
     if dest.local:
+        if not local_commands(tenancy.tenant_of(db)):
+            raise VmError(LOCAL_OFF)
         folder = Path(job.dest_dir)
         if not folder.is_absolute():
             raise VmError("On this server the folder to copy to must be a full path")
@@ -645,12 +658,12 @@ def _run_backup(db, job: VmJob, out: _Log) -> tuple[bool, str]:
     return True, f"{name} ({size_kb} KB, {files} files)"
 
 
-def _execute(job_id: int, run_id: int) -> None:
+def _execute(slug: str, job_id: int, run_id: int) -> None:
     out = _Log()
     started = time.monotonic()
     notify = None
     try:
-        with _db() as db:
+        with _db(slug) as db:
             job = db.get(VmJob, job_id)
             before = job.status
             try:
@@ -674,21 +687,22 @@ def _execute(job_id: int, run_id: int) -> None:
                 notify = (f"Job {job.name}", "up" if ok else "down", summary)
             db.commit()
     except Exception:
-        log.exception("Job %s failed", job_id)
+        log.exception("Job %s/%s failed", slug, job_id)
     finally:
         with _guard:
-            _running.discard(job_id)
+            _running.discard((slug, job_id))
     if notify:
-        alert(*notify)
+        alert(slug, *notify)
 
 
-def start_job(job_id: int, trigger: str = "manual") -> VmJobRun:
+def start_job(slug: str, job_id: int, trigger: str = "manual") -> VmJobRun:
+    key = (slug, job_id)
     with _guard:
-        if job_id in _running:
+        if key in _running:
             raise VmError("This job is already running")
-        _running.add(job_id)
+        _running.add(key)
     try:
-        with _db() as db:
+        with _db(slug) as db:
             job = db.get(VmJob, job_id)
             if job is None:
                 raise VmError("Job not found")
@@ -700,83 +714,87 @@ def start_job(job_id: int, trigger: str = "manual") -> VmJobRun:
             db.expunge(run)
     except Exception:
         with _guard:
-            _running.discard(job_id)
+            _running.discard(key)
         raise
-    threading.Thread(target=_execute, args=(job_id, run.id), daemon=True, name=f"vm-job-{job_id}").start()
+    threading.Thread(target=_execute, args=(slug, job_id, run.id), daemon=True, name=f"vm-job-{slug}-{job_id}").start()
     return run
 
 
 # ---------- alerts and schedule ----------
 
-def alert(name: str, state: str, message: str) -> None:
-    """Send to the admin tenant's channels that have no team or tag filter."""
+def alert(slug: str, name: str, state: str, message: str) -> None:
+    """Send to the tenant's channels that have no team or tag filter."""
     try:
-        from .scheduler import deliver
-        with _db() as db:
+        from .scheduler import deliver, tenant_config
+        with _db(slug) as db:
             channels = [c for c in db.scalars(select(NotificationChannel).where(NotificationChannel.active.is_(True)))
                         if not c.tags and not c.project_ids]
-            general, smtp = get_setting(db, "general"), get_setting(db, "smtp")
+            general, smtp = tenant_config(db, slug)
         a = notifier.Alert(monitor=name, status=state, message=message[:300], **notifier.alert_context(general))
-        asyncio.run(deliver(tenancy.DEFAULT, None, channels, a, [], smtp))
+        asyncio.run(deliver(slug, None, channels, a, [], smtp))
     except Exception:
         log.exception("Alert for %s failed", name)
 
 
-def due_jobs(now: datetime | None = None) -> list[int]:
-    """Jobs whose cron minute passed since the last call (server local time, at most 1 hour back)."""
+def due_jobs(now: datetime | None = None) -> list[tuple[str, int]]:
+    """(tenant, job) whose cron minute passed since the last call (server local time, at most 1 hour back)."""
     global _checked
     now = (now or datetime.now()).replace(second=0, microsecond=0)
     if _checked == now:
         return []
     start, _checked = _checked or now - timedelta(minutes=1), now
-    with _db() as db:
-        jobs = db.scalars(select(VmJob).where(VmJob.enabled.is_(True), VmJob.schedule != "")).all()
     out = []
-    for job in jobs:
-        try:
-            fields = parse_cron(job.schedule)
-        except ValueError:
-            continue
-        at = max(start, now - timedelta(hours=1)) + timedelta(minutes=1)
-        while at <= now:
-            if cron_match(fields, at):
-                out.append(job.id)
-                break
-            at += timedelta(minutes=1)
+    for slug in tenancy.slugs():
+        with _db(slug) as db:
+            jobs = db.scalars(select(VmJob).where(VmJob.enabled.is_(True), VmJob.schedule != "")).all()
+        for job in jobs:
+            try:
+                fields = parse_cron(job.schedule)
+            except ValueError:
+                continue
+            at = max(start, now - timedelta(hours=1)) + timedelta(minutes=1)
+            while at <= now:
+                if cron_match(fields, at):
+                    out.append((slug, job.id))
+                    break
+                at += timedelta(minutes=1)
     return out
 
 
-def due_machines() -> list[int]:
+def due_machines() -> list[tuple[str, int]]:
     now = utcnow()
-    with _db() as db:
-        machines = db.scalars(select(Machine).where(Machine.check_minutes > 0, Machine.host_key != "")).all()
-    return [m.id for m in machines if m.last_checked is None
-            or now - aware(m.last_checked) >= timedelta(minutes=m.check_minutes)]
+    out = []
+    for slug in tenancy.slugs():
+        with _db(slug) as db:
+            machines = db.scalars(select(Machine).where(Machine.check_minutes > 0, Machine.host_key != "")).all()
+        out += [(slug, m.id) for m in machines if m.last_checked is None
+                or now - aware(m.last_checked) >= timedelta(minutes=m.check_minutes)]
+    return out
 
 
-def _check_quietly(machine_id: int) -> None:
+def _check_quietly(slug: str, machine_id: int) -> None:
     try:
-        check_machine(machine_id)
+        check_machine(slug, machine_id)
     except Exception:
-        log.exception("Machine check %s failed", machine_id)
+        log.exception("Machine check %s/%s failed", slug, machine_id)
     finally:
         with _guard:
-            _checking.discard(machine_id)
+            _checking.discard((slug, machine_id))
 
 
 def tick() -> None:
     """Called by the scheduler every few seconds."""
-    for job_id in due_jobs():
+    for slug, job_id in due_jobs():
         try:
-            start_job(job_id, "schedule")
+            start_job(slug, job_id, "schedule")
         except VmError as exc:
-            log.warning("Scheduled job %s skipped: %s", job_id, exc)
-    for mid in due_machines():
+            log.warning("Scheduled job %s/%s skipped: %s", slug, job_id, exc)
+    for key in due_machines():
         with _guard:
-            if mid in _checking:
+            if key in _checking:
                 continue
-            _checking.add(mid)
-        threading.Thread(target=_check_quietly, args=(mid,), daemon=True).start()
+            _checking.add(key)
+        threading.Thread(target=_check_quietly, args=key, daemon=True).start()
 
 
 # ---------- API ----------
@@ -793,12 +811,14 @@ def _get(db, model, obj_id: int):
 
 
 @machines_api.get("")
-def list_machines():
-    with _db() as db:
+def list_machines(me: Principal = Depends(require_admin)):
+    with _db(me.tenant) as db:
         return [machine_out(m) for m in db.scalars(select(Machine).order_by(Machine.name)).all()]
 
 
 def _apply_machine(db, m: Machine, body: MachineIn) -> None:
+    if body.local and not m.local and not local_commands(tenancy.tenant_of(db)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, LOCAL_OFF)
     if body.local and db.scalar(select(Machine.id).where(Machine.local.is_(True), Machine.id != (m.id or 0))):
         raise HTTPException(status.HTTP_409_CONFLICT, "This server is already in the list")
     if db.scalar(select(Machine.id).where(func.lower(Machine.name) == body.name.strip().lower(), Machine.id != (m.id or 0))):
@@ -821,8 +841,8 @@ def _apply_machine(db, m: Machine, body: MachineIn) -> None:
 
 
 @machines_api.post("", status_code=status.HTTP_201_CREATED)
-def create_machine(body: MachineIn):
-    with _db() as db:
+def create_machine(body: MachineIn, me: Principal = Depends(require_admin)):
+    with _db(me.tenant) as db:
         m = Machine(host="", port=22, local=False)
         _apply_machine(db, m, body)
         db.add(m)
@@ -831,8 +851,8 @@ def create_machine(body: MachineIn):
 
 
 @machines_api.put("/{machine_id}")
-def update_machine(machine_id: int, body: MachineIn):
-    with _db() as db:
+def update_machine(machine_id: int, body: MachineIn, me: Principal = Depends(require_admin)):
+    with _db(me.tenant) as db:
         m = _get(db, Machine, machine_id)
         _apply_machine(db, m, body)
         db.commit()
@@ -840,8 +860,8 @@ def update_machine(machine_id: int, body: MachineIn):
 
 
 @machines_api.delete("/{machine_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_machine(machine_id: int):
-    with _db() as db:
+def delete_machine(machine_id: int, me: Principal = Depends(require_admin)):
+    with _db(me.tenant) as db:
         m = _get(db, Machine, machine_id)
         used = [j.name for j in db.scalars(select(VmJob)).all()
                 if machine_id in (j.machine_ids or []) or machine_id in (j.source_id, j.dest_id)]
@@ -852,16 +872,16 @@ def delete_machine(machine_id: int):
 
 
 @machines_api.post("/{machine_id}/test")
-def test_machine(machine_id: int):
+def test_machine(machine_id: int, me: Principal = Depends(require_admin)):
     try:
-        return machine_out(check_machine(machine_id, trust_new=True))
+        return machine_out(check_machine(me.tenant, machine_id, trust_new=True))
     except VmError as exc:
         _bad(exc)
 
 
 @machines_api.post("/{machine_id}/forget-key")
-def forget_key(machine_id: int):
-    with _db() as db:
+def forget_key(machine_id: int, me: Principal = Depends(require_admin)):
+    with _db(me.tenant) as db:
         m = _get(db, Machine, machine_id)
         m.host_key, m.status = "", "pending"
         db.commit()
@@ -875,23 +895,23 @@ def _check_job(db, body: JobIn, user: Principal) -> None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown server")
     if body.project_id is not None and db.get(Project, body.project_id) is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown project")
-    if not user.is_super:
+    if not user.is_admin:
         if body.project_id not in (access.edit_projects(db, user) or set()):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Pick a project where you are a contributor")
         if any(body.project_id not in (m.project_ids or []) for m in machines.values()):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Pick only servers shared with this project")
         if body.kind == "backup" and body.source == "app":
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super admin can back up the app")
-    if body.kind == "command" and any(m.local for m in machines.values()) and not local_commands():
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            "Commands on this server are off. Set LOCAL_COMMANDS=true on the server to allow them.")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin can back up the app")
+    local = any(m.local for m in machines.values()) or (body.kind == "backup" and body.source == "app")
+    if local and not local_commands(tenancy.tenant_of(db)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, LOCAL_OFF)
     if body.kind == "backup" and machines[body.dest_id].local and not Path(body.dest_dir).is_absolute():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "On this server the folder must be a full path")
 
 
 def _jobs_user(user: Principal = Depends(require_user)) -> Principal:
-    if not user.is_super:
-        with _db() as db:
+    if not user.is_admin:
+        with _db(user.tenant) as db:
             access.need(db, user, "automation")
     return user
 
@@ -899,7 +919,7 @@ def _jobs_user(user: Principal = Depends(require_user)) -> Principal:
 def _job_for(db, user: Principal, job_id: int, change: bool = False) -> VmJob:
     """Readers see jobs of their projects; contributors may also change and run them."""
     job = _get(db, VmJob, job_id)
-    if user.is_super:
+    if user.is_admin:
         return job
     allowed = access.edit_projects(db, user) if change else access.member_projects(db, user)
     if job.project_id is None or job.project_id not in (allowed or set()):
@@ -911,9 +931,9 @@ def _job_for(db, user: Principal, job_id: int, change: bool = False) -> VmJob:
 
 @jobs_api.get("")
 def list_jobs(user: Principal = Depends(_jobs_user)):
-    with _db() as db:
+    with _db(user.tenant) as db:
         jobs = db.scalars(select(VmJob).order_by(VmJob.name)).all()
-        if not user.is_super:
+        if not user.is_admin:
             mine = access.member_projects(db, user) or set()
             jobs = [j for j in jobs if j.project_id in mine]
         return [job_out(db, j) for j in jobs]
@@ -922,9 +942,9 @@ def list_jobs(user: Principal = Depends(_jobs_user)):
 @jobs_api.get("/servers")
 def list_servers(user: Principal = Depends(_jobs_user)):
     """Servers that jobs of the user's projects may use (names only)."""
-    with _db() as db:
+    with _db(user.tenant) as db:
         servers = db.scalars(select(Machine).order_by(Machine.name)).all()
-        if not user.is_super:
+        if not user.is_admin:
             mine = access.member_projects(db, user) or set()
             servers = [m for m in servers if mine & set(m.project_ids or [])]
         return [server_out(m) for m in servers]
@@ -932,7 +952,7 @@ def list_servers(user: Principal = Depends(_jobs_user)):
 
 @jobs_api.post("", status_code=status.HTTP_201_CREATED)
 def create_job(body: JobIn, user: Principal = Depends(_jobs_user)):
-    with _db() as db:
+    with _db(user.tenant) as db:
         _check_job(db, body, user)
         job = VmJob(**body.model_dump())
         db.add(job)
@@ -942,7 +962,7 @@ def create_job(body: JobIn, user: Principal = Depends(_jobs_user)):
 
 @jobs_api.put("/{job_id}")
 def update_job(job_id: int, body: JobIn, user: Principal = Depends(_jobs_user)):
-    with _db() as db:
+    with _db(user.tenant) as db:
         job = _job_for(db, user, job_id, change=True)
         _check_job(db, body, user)
         for k, v in body.model_dump().items():
@@ -951,11 +971,11 @@ def update_job(job_id: int, body: JobIn, user: Principal = Depends(_jobs_user)):
         return job_out(db, job)
 
 
-@jobs_api.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_super)])
-def delete_job(job_id: int):
-    if job_id in _running:
+@jobs_api.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_job(job_id: int, me: Principal = Depends(require_admin)):
+    if (me.tenant, job_id) in _running:
         raise HTTPException(status.HTTP_409_CONFLICT, "Wait until the job has finished")
-    with _db() as db:
+    with _db(me.tenant) as db:
         job = _get(db, VmJob, job_id)
         db.execute(delete(VmJobRun).where(VmJobRun.job_id == job_id))
         db.delete(job)
@@ -964,17 +984,17 @@ def delete_job(job_id: int):
 
 @jobs_api.post("/{job_id}/run")
 def run_job(job_id: int, user: Principal = Depends(_jobs_user)):
-    with _db() as db:
+    with _db(user.tenant) as db:
         _job_for(db, user, job_id, change=True)
     try:
-        return run_out(start_job(job_id))
+        return run_out(start_job(user.tenant, job_id))
     except VmError as exc:
         _bad(exc, status.HTTP_409_CONFLICT)
 
 
 @jobs_api.get("/{job_id}/runs")
 def job_runs(job_id: int, user: Principal = Depends(_jobs_user)):
-    with _db() as db:
+    with _db(user.tenant) as db:
         _job_for(db, user, job_id)
         rows = db.scalars(select(VmJobRun).where(VmJobRun.job_id == job_id).order_by(VmJobRun.id.desc())).all()
         return [run_out(r) for r in rows]
@@ -982,7 +1002,7 @@ def job_runs(job_id: int, user: Principal = Depends(_jobs_user)):
 
 @jobs_api.get("/{job_id}/runs/{run_id}")
 def job_run(job_id: int, run_id: int, user: Principal = Depends(_jobs_user)):
-    with _db() as db:
+    with _db(user.tenant) as db:
         _job_for(db, user, job_id)
         r = _get(db, VmJobRun, run_id)
         if r.job_id != job_id:

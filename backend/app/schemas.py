@@ -368,6 +368,7 @@ class ProjectIn(BaseModel):
     description: str | None = Field(default=None, max_length=500)
     member_ids: list[int] = Field(default_factory=list)
     contributor_ids: list[int] = Field(default_factory=list)  # members who may change things in this project
+    admin_ids: list[int] = Field(default_factory=list)  # members who may also edit this project and its members
     email_members: bool = True
     channel_ids: list[int] | None = None
 
@@ -422,6 +423,7 @@ class UserUpdate(UserBase):
 class UserOut(UserBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    uid: str | None = None  # unique across all tenants
     must_change_password: bool
     last_login_at: Utc | None = None
     created_at: Utc
@@ -515,7 +517,7 @@ class IpBlockIn(BaseModel):
 
 
 class UnlockIn(BaseModel):
-    tenant: str = Field(min_length=1, max_length=30)
+    tenant: str = Field(default="", max_length=30)  # not used: admins unlock in their own tenant
     username: str = Field(min_length=1, max_length=60)
 
 
@@ -546,14 +548,16 @@ class MeOut(BaseModel):
     role: Role
     must_change_password: bool
     refresh_sec: int
-    tenant: str = "admin"
+    tenant: str = "master"
     tenant_name: str = ""
-    active_tenant: str = "admin"
+    active_tenant: str = "master"  # differs from tenant while the super admin works inside a tenant
     active_tenant_name: str = ""
+    open_tenants: bool = False  # super admin may open tenants
     alert_channels: list[int] | None = None  # None = all
     alert_options: list[AlertOption] = []
     features: list[str] = []  # maintenance, status_pages, automation
     edit_project_ids: list[int] | None = None  # projects where the user may change things; None = all
+    admin_project_ids: list[int] = []  # projects the user may edit as project admin
 
 
 class LoginOut(MeOut):
@@ -561,11 +565,18 @@ class LoginOut(MeOut):
 
 
 class TenantCreate(BaseModel):
-    slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,29}$")
+    """The tenant gets an admin user with the same name as the tenant ID."""
+    slug: str = Field(pattern=r"^[a-z0-9]{2,30}$")  # also the tenant's sign-in user name
     name: str = Field(min_length=1, max_length=120)
-    admin_username: str = Field(pattern=r"^[A-Za-z0-9._@-]{2,60}$")
     admin_email: str | None = Field(default=None, pattern=EMAIL_PATTERN, max_length=200)
     admin_password: str = Field(min_length=8, max_length=200)
+
+    @field_validator("slug")
+    @classmethod
+    def not_reserved(cls, value):
+        if value in ("master", "admin", "admin2", "administrator"):
+            raise ValueError("this ID is reserved")
+        return value
 
     @field_validator("admin_email", mode="before")
     @classmethod
@@ -578,12 +589,22 @@ class TenantUpdate(BaseModel):
     active: bool = True
 
 
+class TenantPassword(BaseModel):
+    password: str = Field(min_length=8, max_length=200)
+    must_change: bool = True  # off when the super admin signs in with it himself
+
+
+class PlatformSettings(BaseModel):
+    open_tenants: bool = True
+
+
 class TenantOut(BaseModel):
     slug: str
     name: str
     active: bool
     is_default: bool
     created_at: Utc
+    login: str  # built-in admin user of the tenant ("" when missing)
     admins: list[str]
     users: int
     teams: int

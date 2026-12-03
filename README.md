@@ -67,12 +67,12 @@ Data is stored in the `myappsuptime-data` Docker volume.
 
 ## First sign-in
 
-- User name `admin`, password `admin`. You must change the password right away.
-- Then open **Settings** to set everything up. All configuration lives there.
+- User name `admin2`, password `admin` (the super admin). You must change the password right away.
+- Add a tenant in **Settings > Tenants**. Then sign in with the tenant's sign-in user (same name as the tenant ID) and set up the tenant in **Settings**.
 
 | Settings page | What you set |
 |---|---|
-| Tenants | Super admin only: add, rename, disable or delete tenants (not admin2) |
+| Tenants | Super admin only: add, rename, disable or delete tenants, set the password of a tenant's sign-in user, open a tenant |
 | General | Auto refresh (default 5 seconds), app URL for links in alerts, how long to keep logs (default 1 year), alert after N failed checks (default 3), expiry warning days (default 30, 14, 7), database shrink / clear, server backup and DNS cache (super admin) |
 | Notifications | Teams, email, Telegram, Discord, Google Chat, ntfy, Slack or webhook channels, and the email (SMTP) server |
 | Projects | Projects, their members, contributors and how they send alerts |
@@ -130,18 +130,43 @@ flowchart TD
 
 **Tenants**
 
-- The default tenant is `admin2` (fixed name, cannot be renamed, disabled or deleted). Its first user is the super admin.
-- The super admin manages all tenants and can open any tenant from the sidebar.
-- Each tenant has its own database file: `tenants/<tenant>.db`, next to the main database (change with `TENANT_DATA_DIR`).
-- Each tenant can have one or more admins. User names are unique across all tenants.
+- The default tenant is `master` (fixed, cannot be renamed, disabled or deleted). Only the super admin `admin2` lives there. He manages tenants and platform notices.
+- Each tenant has its own projects, services, users, roles and features, and its own database file: `tenants/<tenant>.db` (change the folder with `TENANT_DATA_DIR`).
+- A new tenant gets a **sign-in user** with the same name as the tenant ID (for example tenant ID `acme` = user `acme`). It is an admin. It cannot be renamed, deleted, disabled or given another role.
+- The sign-in user adds more users and can make them admins. Every admin of a tenant has the same rights.
+- Super admin, on Settings > Tenants:
+  - **Set password** for a tenant's sign-in user (also unlocks it and ends its sessions).
+  - **Open** a tenant to work inside it with admin rights. A blue bar shows this; **Back to master** leaves it.
+  - **Super admin access**: turn opening tenants off or on (on by default).
 - A deleted tenant's file is moved to `tenants/deleted/`.
+- Upgrade: tenants made before this version get their sign-in user at start-up with a random password. The super admin sets its password with **Set password**.
+
+**Names and emails**
+
+| Rule | Where |
+|---|---|
+| Tenant ID and user name: small letters and digits only (`acme`, `anna2`) | All tenants |
+| Tenant names are unique | All tenants |
+| User names are unique | All tenants |
+| An email belongs to one user only | All tenants |
+| `admin` and `administrator` cannot be used | All tenants |
+| `admin2` is only the super admin | master only |
+
+Older user names with other characters keep working until they are changed.
+
+**Deleting a user**
+
+- The user and their sessions, devices and project places are removed.
+- Sign-in history shows them as `name (deleted)`. The audit log keeps who did what.
+- The same user name can be used again, in any tenant. It is a new user: no old permissions, projects or history.
+- Every user has a unique `uid` across all tenants, so a new user never gets an old user's identity.
 
 **Roles**
 
 | Role | Can do |
 |---|---|
-| Super admin | Everything, in every tenant. Only one who manages servers and deletes jobs |
-| Admin | Everything inside their own tenant |
+| Super admin | `admin2` in master: tenants and platform notices. Can open a tenant and work there as admin. Only one who manages servers and deletes jobs |
+| Admin | Everything inside their own tenant (the sign-in user and every user with the Admin role) |
 | Contributor | Sees their projects. Adds, edits, pauses services in them. Cannot delete |
 | Reader | Sees their projects and single services, acknowledges incidents, runs a check |
 
@@ -186,20 +211,21 @@ All lists look the same: title with count, search box, filters (type, status, ti
 
 **Tenant defaults**
 
-A tenant that leaves App address, Time zone or the email server empty uses the admin2 tenant's values. The settings pages show this as "admin2 default: ...".
+A tenant that leaves App address, Time zone or the email server empty uses the master tenant's values. The settings pages show this as "Platform default: ...".
 
 **Forgot password**
 
 - With email set up (SMTP + app URL), use "Forgot password?" on the sign-in page. The link works once, for 30 minutes.
 - An admin can set a new password in Settings > Users.
-- If no admin can sign in, run on the server:
+- If no admin of a tenant can sign in, the super admin uses **Set password** on Settings > Tenants.
+- If the super admin cannot sign in, run on the server:
 
 ```bash
 cd backend
-python -m app.reset_password admin 'NewPassword123'
+python -m app.reset_password admin2 'NewPassword123'
 ```
 
-In Docker: `docker exec -it myappsuptime python -m app.reset_password admin 'NewPassword123'`
+In Docker: `docker exec -it myappsuptime python -m app.reset_password admin2 'NewPassword123'`
 
 **Single sign-on (Auth0)**
 

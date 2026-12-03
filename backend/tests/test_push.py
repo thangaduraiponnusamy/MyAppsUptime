@@ -2,7 +2,7 @@ import asyncio
 
 from pywebpush import WebPushException
 
-from conftest import auth
+from conftest import MAIN, auth
 
 from app import notifier, push, scheduler, tenancy
 from app.models import PushSubscription
@@ -51,7 +51,7 @@ def test_key_and_subscription(client, su, monkeypatch):
     assert bad.status_code == 422
     subscribe(client, su, "https://push.example.com/admin-1")
     subscribe(client, su, "https://push.example.com/admin-1")  # same device twice = one row
-    with tenancy.session_for(tenancy.DEFAULT) as db:
+    with tenancy.session_for(MAIN) as db:
         rows = db.query(PushSubscription).filter_by(endpoint_hash=push.endpoint_hash("https://push.example.com/admin-1")).all()
         assert len(rows) == 1 and rows[0].endpoint == "https://push.example.com/admin-1"
 
@@ -73,25 +73,25 @@ def test_alerts_go_to_permitted_users_only(client, su, monkeypatch):
     monkeypatch.setattr(notifier, "send", lambda *a, **k: asyncio.sleep(0, result=[]))
     m = client.post("/api/monitors", json={"name": "push-site", "type": "http", "target": "https://site.example.com"},
                     headers=su).json()
-    allowed = member(client, su, "push-allowed", monitor_ids=[m["id"]])
-    other = member(client, su, "push-other")
+    allowed = member(client, su, "pushallowed", monitor_ids=[m["id"]])
+    other = member(client, su, "pushother")
     subscribe(client, allowed, "https://push.example.com/allowed")
     subscribe(client, other, "https://push.example.com/other")
     subscribe(client, su, "https://push.example.com/gone")
 
     alert = notifier.Alert(monitor="push-site", status="down", message="timeout")
-    asyncio.run(scheduler.deliver(tenancy.DEFAULT, m["id"], [], alert, [], None))
+    asyncio.run(scheduler.deliver(MAIN, m["id"], [], alert, [], None))
     assert [s[0] for s in sent] == ["https://push.example.com/allowed"]
     assert f'"/monitors/{m["id"]}"' in sent[0][1]
-    with tenancy.session_for(tenancy.DEFAULT) as db:  # 410 = the browser dropped it
+    with tenancy.session_for(MAIN) as db:  # 410 = the browser dropped it
         assert db.query(PushSubscription).filter_by(endpoint_hash=push.endpoint_hash("https://push.example.com/gone")).count() == 0
 
     sent.clear()  # no push for other statuses
-    asyncio.run(scheduler.deliver(tenancy.DEFAULT, m["id"], [], notifier.Alert("push-site", "degraded", "slow"), [], None))
+    asyncio.run(scheduler.deliver(MAIN, m["id"], [], notifier.Alert("push-site", "degraded", "slow"), [], None))
     assert sent == []
 
     assert client.post(f"/api/monitors/{m['id']}/snooze", json={"minutes": 30}, headers=su).status_code == 200
-    asyncio.run(scheduler.deliver(tenancy.DEFAULT, m["id"], [], alert, [], None))
+    asyncio.run(scheduler.deliver(MAIN, m["id"], [], alert, [], None))
     assert sent == []
 
 

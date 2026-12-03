@@ -15,6 +15,7 @@ OFF = {"maintenance": {"roles": [], "users": []}, "status_pages": {"roles": [], 
 
 
 def user(client, su, name, role="reader"):
+    name = name.replace("-", "")  # user names: small letters and digits only
     body = {"username": name, "password": "Role12345", "role": role}
     r = client.post("/api/users", json=body, headers=su)
     assert r.status_code == 201, r.text

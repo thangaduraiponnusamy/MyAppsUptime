@@ -162,7 +162,7 @@ export type FeatureKey = 'maintenance' | 'status_pages' | 'automation';
 export const FEATURES: { key: FeatureKey; label: string; hint: string }[] = [
   { key: 'maintenance', label: 'Maintenance', hint: 'Plan maintenance for their services' },
   { key: 'status_pages', label: 'Status pages', hint: 'Public pages for their services' },
-  { key: 'automation', label: 'Automation', hint: 'Jobs of their projects, on servers shared with them (admin2 tenant only)' },
+  { key: 'automation', label: 'Automation', hint: 'Jobs of their projects, on servers shared with them' },
 ];
 export type FeatureSettings = Record<FeatureKey, { roles: ('reader' | 'contributor')[]; users: number[] }>;
 
@@ -176,12 +176,38 @@ export interface Me {
   refresh_sec: number;
   tenant: string;
   tenant_name: string;
+  /** Tenant being worked on; differs from tenant while the super admin has a tenant open. */
   active_tenant: string;
   active_tenant_name: string;
+  /** Super admin may open tenants (set on the Tenants page). */
+  open_tenants: boolean;
   alert_channels: number[] | null;
   alert_options: { id: number; name: string }[];
   features: FeatureKey[];
   edit_project_ids: number[] | null;
+  admin_project_ids: number[];
+}
+
+export type NoticeSeverity = 'info' | 'warning' | 'critical';
+
+/** Platform notice from the super admin, shown in the top bar of every tenant. */
+export interface Notice {
+  id?: number;
+  message: string;
+  severity: NoticeSeverity;
+  starts_at: string | null;
+  ends_at: string | null;
+  active: boolean;
+  created_by?: string;
+  created_at?: string;
+  live?: boolean;
+}
+
+export interface UserName {
+  id: number;
+  username: string;
+  name: string;
+  role: Role;
 }
 
 // "Email" in a user's alert channels; other values are channel ids
@@ -193,6 +219,8 @@ export interface Tenant {
   active: boolean;
   is_default: boolean;
   created_at: string;
+  /** Built-in sign-in user of the tenant (user name = tenant ID). */
+  login: string;
   admins: string[];
   users: number;
   teams: number;
@@ -205,13 +233,14 @@ export interface Tenant {
 export interface TenantCreate {
   slug: string;
   name: string;
-  admin_username: string;
   admin_email: string | null;
   admin_password: string;
 }
 
 export interface User {
   id?: number;
+  /** Unique across all tenants; a recreated user name gets a new one. */
+  uid?: string | null;
   username: string;
   name: string;
   email: string | null;
@@ -300,6 +329,7 @@ export interface Project {
   description: string | null;
   member_ids: number[];
   contributor_ids?: number[];
+  admin_ids?: number[];
   email_members: boolean;
   channel_ids?: number[] | null;
   monitor_count?: number;
@@ -315,16 +345,6 @@ export interface GeneralSettings {
   down_after_checks: number;
   expiry_warn_days: number[];
   domain_expiry: boolean;
-}
-
-export interface ServerSettings {
-  backup_enabled: boolean;
-  backup_keep_days: number;
-  dns_cache: boolean;
-  allow_private_targets?: boolean;
-  allowed_cidrs?: string[];
-  backup_dir?: string;
-  backups?: { name: string; size_kb: number }[];
 }
 
 export interface Machine {
@@ -405,20 +425,6 @@ export interface SmtpSettings {
   password?: string | null;
   from_addr: string;
   has_password?: boolean;
-}
-
-export interface Auth0Settings {
-  enabled: boolean;
-  domain: string;
-  client_id: string;
-  client_secret?: string | null;
-  connection: string;
-  label: string;
-  has_secret?: boolean;
-  callback_url?: string;
-  login_url?: string;
-  logout_url?: string;
-  origin?: string;
 }
 
 export interface Maintenance {

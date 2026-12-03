@@ -1,6 +1,7 @@
+import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, Text
+from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, event
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .crypto import EncryptedText
@@ -188,14 +189,17 @@ class Project(Base):
     description: Mapped[str | None] = mapped_column(String(500))
     member_ids: Mapped[list] = mapped_column(JSON, default=list)  # user ids: see the project and get its alerts
     contributor_ids: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")  # members who may also change things here
+    admin_ids: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")  # members who may also edit the project and its members
     email_members: Mapped[bool] = mapped_column(default=True)
     channel_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)  # None = channels decide
 
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = {"sqlite_autoincrement": True}  # ids of deleted users are never given again
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    uid: Mapped[str | None] = mapped_column(String(32), unique=True)  # unique across all tenants, never reused
     username: Mapped[str] = mapped_column(String(60), unique=True)
     name: Mapped[str] = mapped_column(String(120), default="")
     email: Mapped[str | None] = mapped_column(String(200))
@@ -209,6 +213,11 @@ class User(Base):
     failed_logins: Mapped[int] = mapped_column(default=0)  # wrong passwords in a row
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+@event.listens_for(User, "before_insert")
+def _new_uid(_mapper, _conn, user: User) -> None:
+    user.uid = user.uid or uuid.uuid4().hex
 
 
 class AuditEvent(Base):
@@ -345,11 +354,25 @@ class VmJobRun(Base):
 
 
 class Tenant(Base):
-    """Tenant registry; only used in the default (admin) database."""
+    """Tenant registry; only used in the master database."""
     __tablename__ = "tenants"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     slug: Mapped[str] = mapped_column(String(30), unique=True)
     name: Mapped[str] = mapped_column(String(120))
     active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PlatformNotice(Base):
+    """Downtime or maintenance notice from the super admin, shown to every tenant; master database only."""
+    __tablename__ = "platform_notices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message: Mapped[str] = mapped_column(String(500))
+    severity: Mapped[str] = mapped_column(String(10), default="info")  # info | warning | critical
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # None = now
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # None = until switched off
+    active: Mapped[bool] = mapped_column(default=True)
+    created_by: Mapped[str] = mapped_column(String(60), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

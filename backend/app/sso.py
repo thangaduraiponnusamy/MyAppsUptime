@@ -1,12 +1,13 @@
 """Auth0 single sign-on, one common Auth0 application for all tenants (OIDC code flow with PKCE).
 
-The super admin sets it in Settings > Sign-in (stored in the admin tenant). A user is matched by verified
-email to one active user of any active tenant; without a match nothing is signed in and no tenant is shown.
+Set with AUTH0_* environment variables (older installs may still have it saved in the master tenant). A user is
+matched by verified email to one active user of any active tenant; without a match nothing is signed in.
 """
 import base64
 import hashlib
 import json
 import logging
+import os
 import secrets
 import time
 from urllib.parse import urlencode
@@ -15,27 +16,27 @@ import httpx
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 
 from . import audit as audit_log
 from . import login_guard, notifier, tenancy
 from .admin_api import describe_agent
-from .auth import LOGIN_IP_PER_MIN, client_ip, create_session, rate_limit, require_super
-from .config import get_setting, put_setting
+from .auth import LOGIN_IP_PER_MIN, client_ip, create_session, rate_limit
+from .config import get_setting
 from .crypto import PREFIX, decrypt, encrypt
 from .models import LoginEvent, User, utcnow
-from .schemas import Auth0Out, Auth0Settings
 
 log = logging.getLogger(__name__)
 
 auth = APIRouter(prefix="/api/auth/sso")
-admin = APIRouter(prefix="/api/settings")
 
 STATE_COOKIE = "mau_sso"
 STATE_PATH = "/api/auth/sso"
 STATE_TTL = 600
+ENV = {"domain": "AUTH0_DOMAIN", "client_id": "AUTH0_CLIENT_ID", "client_secret": "AUTH0_CLIENT_SECRET",
+       "connection": "AUTH0_CONNECTION", "label": "AUTH0_LABEL"}
 _jwks: dict[str, tuple[float, list[dict]]] = {}
 
 
@@ -55,6 +56,10 @@ def _conf() -> dict | None:
     """Common Auth0 settings, or None when sign-in with Auth0 is off."""
     with tenancy.session_for(tenancy.DEFAULT) as db:
         c = get_setting(db, "auth0")
+    env = {k: os.getenv(name, "").strip() for k, name in ENV.items()}
+    if env["domain"]:
+        c = {**c, **{k: v for k, v in env.items() if v}, "enabled": True}
+    c["domain"] = c["domain"].removeprefix("https://").strip("/").lower()
     if not (c["enabled"] and c["domain"] and c["client_id"] and c["client_secret"]):
         return None
     return c
@@ -243,32 +248,3 @@ def _sign_in(request: Request, claims: dict) -> RedirectResponse:
     resp = RedirectResponse("/login#" + urlencode({"sso": token}), status_code=303)
     resp.delete_cookie(STATE_COOKIE, path=STATE_PATH)
     return resp
-
-
-# ---------- settings (super admin, common for all tenants) ----------
-
-def _out(request: Request, value: dict) -> Auth0Out:
-    return Auth0Out(enabled=value["enabled"], domain=value["domain"], client_id=value["client_id"],
-                    connection=value["connection"], label=value["label"], has_secret=bool(value["client_secret"]),
-                    callback_url=callback_url(request), login_url=f"{_base_url(request)}/login",
-                    logout_url=f"{_base_url(request)}/", origin=_base_url(request))
-
-
-@admin.get("/auth0", response_model=Auth0Out, dependencies=[Depends(require_super)])
-def auth0_settings(request: Request):
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        return _out(request, get_setting(db, "auth0"))
-
-
-@admin.put("/auth0", response_model=Auth0Out, dependencies=[Depends(require_super)])
-def save_auth0(body: Auth0Settings, request: Request):
-    data = body.model_dump()
-    if data["client_secret"] is None:
-        data.pop("client_secret")  # keep the saved one
-    with tenancy.session_for(tenancy.DEFAULT) as db:
-        if data["enabled"]:
-            secret = data.get("client_secret") or get_setting(db, "auth0")["client_secret"]
-            if not (data["domain"] and data["client_id"] and secret):
-                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                    "Domain, client ID and client secret are needed to turn on Auth0 sign-in")
-        return _out(request, put_setting(db, "auth0", data))

@@ -1,7 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiService, errorText } from '../../core/api.service';
-import { AuthService } from '../../core/auth.service';
 import { FEATURES, FeatureKey, FeatureSettings, User } from '../../core/models';
 import { MultiSelectComponent, Option } from '../../shared/multi-select.component';
 
@@ -18,10 +17,10 @@ type Group = 'reader' | 'contributor';
 
     <section class="s-section">
       @if (rules(); as r) {
-        <table>
+        <div class="table-wrap"><table>
           <thead><tr><th>Feature</th><th>Admins</th><th>Readers</th><th>Contributors</th><th>Single users</th></tr></thead>
           <tbody>
-            @for (f of shown(); track f.key) {
+            @for (f of shown; track f.key) {
               <tr>
                 <td><b>{{ f.label }}</b><div class="muted small">{{ f.hint }}</div></td>
                 <td><label class="inline muted" title="Admins always have every feature"><input type="checkbox" checked disabled /> Always</label></td>
@@ -36,7 +35,7 @@ type Group = 'reader' | 'contributor';
               </tr>
             }
           </tbody>
-        </table>
+        </table></div>
         @if (error()) { <p class="error">{{ error() }}</p> }
         @if (saved()) { <p class="muted">Saved.</p> }
         <div class="row"><button class="btn primary" (click)="save()">Save</button></div>
@@ -46,14 +45,12 @@ type Group = 'reader' | 'contributor';
 })
 export class FeatureSettingsComponent {
   private api = inject(ApiService);
-  private auth = inject(AuthService);
   readonly groups: Group[] = ['reader', 'contributor'];
   rules = signal<FeatureSettings | null>(null);
   users = signal<User[]>([]);
   error = signal('');
   saved = signal(false);
-  // Jobs live in the admin tenant, so Automation is only offered there
-  shown = computed(() => FEATURES.filter((f) => f.key !== 'automation' || this.auth.user()?.active_tenant === 'admin'));
+  readonly shown = FEATURES;
   userItems = computed<Option[]>(() => this.users()
     .filter((u) => u.role === 'reader' || u.role === 'contributor')
     .map((u) => ({ id: u.id!, label: `${u.name || u.username} (${u.role === 'reader' ? 'Reader' : 'Contributor'})` })));
@@ -88,7 +85,6 @@ export class FeatureSettingsComponent {
       next: (r) => {
         this.rules.set(r);
         this.saved.set(true);
-        this.auth.reload();
       },
       error: (e) => this.error.set(errorText(e)),
     });

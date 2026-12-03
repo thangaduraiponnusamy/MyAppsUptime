@@ -20,6 +20,7 @@ from app.database import upgrade_schema  # noqa: E402
 from app.main import app  # noqa: E402
 
 PASSWORD = "Admin12345"
+MAIN = "main"  # tenant of the test admin "main" (its built-in user); the master tenant only has the super admin
 
 
 @pytest.fixture(scope="session")
@@ -30,22 +31,41 @@ def client():
     with tenancy.session_for(tenancy.DEFAULT) as db:
         ensure_default_admin(db)
     c = TestClient(app)
-    token = c.post("/api/auth/login", json={"username": "admin", "password": "admin"}).json()["token"]
-    c.post("/api/auth/password", json={"current": "admin", "new": PASSWORD}, headers=auth(token))
+    root = c.post("/api/auth/login", json={"username": "admin2", "password": "admin"}).json()["token"]
+    c.post("/api/auth/password", json={"current": "admin", "new": PASSWORD}, headers=auth(root))
+    body = {"slug": MAIN, "name": "Main", "admin_password": "Temp12345"}
+    assert c.post("/api/tenants", json=body, headers=auth(root)).status_code == 201
+    token = c.post("/api/auth/login", json={"username": MAIN, "password": "Temp12345"}).json()["token"]
+    c.post("/api/auth/password", json={"current": "Temp12345", "new": PASSWORD}, headers=auth(token))
+    c.root = root
     c.token = token
     return c
 
 
-def auth(token: str, tenant: str | None = None) -> dict:
-    headers = {"Authorization": f"Bearer {token}"}
-    if tenant:
-        headers["X-Tenant"] = tenant
-    return headers
+def auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def new_tenant(client, slug: str) -> dict:
+    """Create a tenant as the super admin and return headers of its built-in admin (password PASSWORD)."""
+    body = {"slug": slug, "name": slug.title(), "admin_password": "Temp12345"}
+    assert client.post("/api/tenants", json=body, headers=auth(client.root)).status_code == 201
+    token = client.post("/api/auth/login", json={"username": slug, "password": "Temp12345"}).json()["token"]
+    assert client.post("/api/auth/password", json={"current": "Temp12345", "new": PASSWORD},
+                       headers=auth(token)).status_code == 200
+    return auth(token)
 
 
 @pytest.fixture
 def su(client):
+    """The admin of the test tenant."""
     return auth(client.token)
+
+
+@pytest.fixture
+def root(client):
+    """The super admin (admin2)."""
+    return auth(client.root)
 
 
 @pytest.fixture

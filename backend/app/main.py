@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 
-from . import actions, admin_api, api, dnscache, login_guard, probes, push, sso, tenancy, tenants_api, vms
+from . import actions, admin_api, api, dnscache, login_guard, master, probes, push, sso, tenancy, tenants_api, vms
 from .audit import audit
 from .auth import ensure_default_admin
 from .config import APP_VERSION, get_setting
@@ -50,6 +50,9 @@ async def lifespan(_: FastAPI):
             logging.getLogger(__name__).error("Database file of tenant %s is missing", slug)
     with tenancy.session_for(tenancy.DEFAULT) as db:
         ensure_default_admin(db)
+    master.split_master()
+    tenants_api.ensure_tenant_logins()
+    with tenancy.session_for(tenancy.DEFAULT) as db:
         dnscache.enable(get_setting(db, "server")["dns_cache"])
     await scheduler.start()
     yield
@@ -62,7 +65,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:4200").split(","),
     allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "X-Tenant"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -86,10 +89,10 @@ async def security_headers(request: Request, call_next):
     return response
 
 app.include_router(sso.auth)
-app.include_router(sso.admin, dependencies=[Depends(audit)])
 app.include_router(admin_api.auth, dependencies=[Depends(audit)])
 app.include_router(admin_api.admin, dependencies=[Depends(audit)])
 app.include_router(tenants_api.router, dependencies=[Depends(audit)])
+app.include_router(master.router)
 app.include_router(probes.admin, dependencies=[Depends(audit)])
 app.include_router(probes.probe)
 app.include_router(api.router, dependencies=[Depends(audit)])

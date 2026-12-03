@@ -4,8 +4,9 @@ import { Observable, catchError, map, of, tap } from 'rxjs';
 import { FeatureKey, Me } from './models';
 
 const KEY = 'session';
-const TENANT_KEY = 'tenant';
 const SSO_KEY = 'ssoSession';
+// Tenant the super admin has opened (sent as X-Tenant)
+const OPEN_KEY = 'openTenant';
 // Status map style; cleared on sign-out so each sign-in starts with the default
 export const MAP_STYLE_KEY = 'mapStyle';
 
@@ -24,14 +25,20 @@ export interface SsoInfo {
 export class AuthService {
   private http = inject(HttpClient);
   readonly user = signal<Me | null>(null);
-  readonly isAdmin = computed(() => ['admin', 'superadmin'].includes(this.user()?.role ?? ''));
-  readonly isSuper = computed(() => this.user()?.role === 'superadmin' && this.user()?.tenant === 'admin');
+  /** The super admin (admin2) manages tenants and platform notices. */
+  readonly isSuper = computed(() => this.user()?.role === 'superadmin' && this.user()?.tenant === 'master');
+  /** The super admin is working inside a tenant he opened. */
+  readonly visiting = computed(() => !!this.user() && this.user()!.active_tenant !== this.user()!.tenant);
+  /** Admin of the tenant being worked on (the super admin only while he has a tenant open). */
+  readonly isAdmin = computed(() => ['admin', 'superadmin'].includes(this.user()?.role ?? '') && (!this.isSuper() || this.visiting()));
+  /** Signed in as the super admin and on the master pages (tenants, notices). */
+  readonly onMaster = computed(() => this.isSuper() && !this.visiting());
+  /** Projects where the user is project admin (may change members and roles). */
+  readonly adminProjects = computed(() => this.user()?.admin_project_ids ?? []);
   /** Projects where the user may add and change services; null = all. */
   readonly editProjects = computed(() => this.user()?.edit_project_ids ?? (this.isAdmin() ? null : []));
   /** Can add services (admin, or contributor in at least one project). */
   readonly canEdit = computed(() => this.editProjects() === null || this.editProjects()!.length > 0);
-  /** True while a super admin works inside another tenant. */
-  readonly visiting = computed(() => !!this.user() && this.user()!.active_tenant !== this.user()!.tenant);
   readonly refreshMs = computed(() => Math.max(5, this.user()?.refresh_sec ?? 5) * 1000);
   /** Bumped on each sign-in, so per-session UI state (project filter) starts fresh. */
   readonly signIns = signal(0);
@@ -40,22 +47,23 @@ export class AuthService {
     return localStorage.getItem(KEY);
   }
 
-  /** Tenant a super admin switched into (sent as X-Tenant). */
-  get tenant(): string | null {
-    return localStorage.getItem(TENANT_KEY);
+  /** Tenant the super admin has opened, if any. */
+  get openTenant(): string | null {
+    return localStorage.getItem(OPEN_KEY);
   }
 
+  /** Super admin: open a tenant (null = back to master). Reloads so every page starts clean. */
   switchTenant(slug: string | null): void {
-    if (slug && slug !== this.user()?.tenant) localStorage.setItem(TENANT_KEY, slug);
-    else localStorage.removeItem(TENANT_KEY);
-    window.location.assign('/');
+    if (slug) localStorage.setItem(OPEN_KEY, slug);
+    else localStorage.removeItem(OPEN_KEY);
+    window.location.assign(slug ? '/' : '/settings/tenants');
   }
 
   login(username: string, password: string): Observable<Me> {
     return this.http.post<Me & { token: string }>('/api/auth/login', { username, password }).pipe(
       tap(({ token, ...me }) => {
         localStorage.setItem(KEY, token);
-        localStorage.removeItem(TENANT_KEY);
+        localStorage.removeItem(OPEN_KEY);
         this.user.set(me);
         this.signIns.update((n) => n + 1);
       }),
@@ -70,7 +78,6 @@ export class AuthService {
   /** Session token handed back by the Auth0 sign-in redirect. */
   useSsoToken(token: string): Observable<Me> {
     localStorage.setItem(KEY, token);
-    localStorage.removeItem(TENANT_KEY);
     localStorage.setItem(SSO_KEY, '1');
     return this.http.get<Me>('/api/auth/me').pipe(
       tap((me) => {
@@ -108,6 +115,11 @@ export class AuthService {
     return ids === null || (id != null && ids.includes(id));
   }
 
+  /** Super admin only: the email for security alerts. */
+  setEmail(email: string | null): Observable<Me> {
+    return this.http.put<Me>('/api/auth/email', { email }).pipe(tap((me) => this.user.set(me)));
+  }
+
   changePassword(current: string, next: string): Observable<Me> {
     return this.http.post<Me>('/api/auth/password', { current, new: next }).pipe(tap((me) => this.user.set(me)));
   }
@@ -140,7 +152,8 @@ export class AuthService {
   clear(): void {
     localStorage.removeItem(KEY);
     localStorage.removeItem(SSO_KEY);
-    localStorage.removeItem(TENANT_KEY);
+    localStorage.removeItem(OPEN_KEY);
+    localStorage.removeItem('tenant'); // tenant switch of older versions
     localStorage.removeItem(MAP_STYLE_KEY);
     this.user.set(null);
   }

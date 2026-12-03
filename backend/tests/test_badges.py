@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from conftest import auth
+from conftest import MAIN, new_tenant
 
 from app import tenancy
 from app.models import AuditEvent, Heartbeat, utcnow
@@ -20,7 +20,7 @@ def test_badge_enable_and_disable(client, su):
 
     m = client.put(f"/api/monitors/{m['id']}", json={**BODY, "badge_enabled": True}, headers=su).json()
     token = m["badge_token"]
-    assert m["badge_enabled"] is True and token.startswith("admin.")
+    assert m["badge_enabled"] is True and token.startswith(f"{MAIN}.")
 
     r = client.get(f"/api/badge/{token}/status.svg")
     assert r.status_code == 200
@@ -31,7 +31,7 @@ def test_badge_enable_and_disable(client, su):
     assert ">Shop<" in r.text and ">pending<" in r.text
     assert client.get(f"/api/badge/{token}/latency.svg").status_code == 200
 
-    with tenancy.session_for(tenancy.DEFAULT) as db:
+    with tenancy.session_for(MAIN) as db:
         actions = db.query(AuditEvent.action).filter(AuditEvent.object_id == str(m["id"])).all()
     assert ("enabled badge",) in actions
 
@@ -51,7 +51,7 @@ def test_badge_label_is_escaped(client, su):
 def test_badge_uptime_ranges(client, su):
     m = _monitor(client, su, badge_enabled=True)
     now = utcnow()
-    with tenancy.session_for(tenancy.DEFAULT) as db:
+    with tenancy.session_for(MAIN) as db:
         db.add(Heartbeat(monitor_id=m["id"], status="up", created_at=now - timedelta(hours=1)))
         db.add(Heartbeat(monitor_id=m["id"], status="down", created_at=now - timedelta(days=3)))
         db.commit()
@@ -64,10 +64,8 @@ def test_badge_uptime_ranges(client, su):
 
 def test_badge_unknown_or_wrong_tenant(client, su):
     token = _monitor(client, su, badge_enabled=True)["badge_token"]
-    body = {"slug": "badgeco", "name": "Badge Co", "admin_username": "badge-admin", "admin_password": "Badge12345"}
-    assert client.post("/api/tenants", json=body, headers=su).status_code == 201
     other = client.post("/api/monitors", json={**BODY, "badge_enabled": True},
-                        headers=auth(client.token, "badgeco")).json()["badge_token"]
+                        headers=new_tenant(client, "badgeco")).json()["badge_token"]
     assert other.startswith("badgeco.")
     assert client.get(f"/api/badge/{other}/status.svg").status_code == 200
 

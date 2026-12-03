@@ -27,20 +27,18 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
 
       @if (editing(); as u) {
         <form class="s-fields s-box" (ngSubmit)="save()">
-          @if (u.builtin) { <p class="muted small full">Super Admin: only email and password can be changed.</p> }
-          <label>User name <input name="un" [(ngModel)]="u.username" autocomplete="off" required [disabled]="!!u.builtin" /></label>
-          <label>Full name <input name="nm" [(ngModel)]="u.name" [disabled]="!!u.builtin" /></label>
-          <label>Email <input name="em" type="email" [(ngModel)]="u.email" placeholder="Needed for alerts and password reset" /></label>
+          @if (u.builtin) { <p class="muted small full">{{ builtinHint() }}</p> }
+          <label>User name <input name="un" [ngModel]="u.username" (input)="nameInput(u, $event)" autocomplete="off" autocapitalize="none"
+                                  required [disabled]="!!u.builtin" />
+            @if (!u.builtin) { <small class="muted">Small letters and digits only. Must be unique in all tenants.</small> }</label>
+          <label>Full name <input name="nm" [(ngModel)]="u.name" /></label>
+          <label>Email <input name="em" type="email" [(ngModel)]="u.email" placeholder="Needed for alerts and password reset" />
+            <small class="muted">Each email can belong to one user only.</small></label>
           <label>Role
             <select name="role" [(ngModel)]="u.role" [disabled]="!!u.builtin">
               <option value="reader">Reader</option>
               <option value="contributor">Contributor</option>
-              @if (inAdminTenant()) {
-                @if (auth.isSuper()) { <option value="superadmin">Super admin</option> }
-                @if (u.role === 'admin') { <option value="admin">Admin</option> }
-              } @else {
-                <option value="admin">Admin</option>
-              }
+              <option value="admin">Admin</option>
             </select>
           </label>
           <label>{{ u.id ? 'New password (optional)' : 'Password' }}
@@ -66,7 +64,7 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
           }
           @if (error()) { <p class="error full">{{ error() }}</p> }
           <div class="row full">
-            <button class="btn primary" [disabled]="!u.username || (!u.id && (u.password?.length ?? 0) < 8)">Save</button>
+            <button class="btn primary" [disabled]="!nameOk(u) || (!u.id && (u.password?.length ?? 0) < 8)">Save</button>
             <button type="button" class="btn" (click)="editing.set(null)">Cancel</button>
           </div>
         </form>
@@ -89,7 +87,7 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
       <div class="toolbar">
         <input class="search" [value]="query()" (input)="query.set($any($event.target).value)" placeholder="Search user, name or email..." />
       </div>
-      <table>
+      <div class="table-wrap"><table>
         <thead><tr><th>User</th><th>Role</th><th class="hide-sm">Access</th><th class="hide-sm">Email</th><th class="hide-sm">Last sign-in</th><th class="hide-sm">Status</th><th></th></tr></thead>
         <tbody>
           @for (u of shown(); track u.id) {
@@ -105,17 +103,15 @@ import { ServiceTreeComponent } from '../../shared/service-tree.component';
               </td>
               <td class="row nowrap">
                 <button class="btn sm" (click)="edit(u)">Edit</button>
-                @if (u.role !== 'superadmin' || auth.isSuper()) {
-                  <button class="btn sm" (click)="startReset(u)">Reset password</button>
-                }
-                @if (!u.builtin && (u.id !== auth.user()?.id || auth.visiting())) { <button class="btn sm danger" (click)="remove(u)">Delete</button> }
+                <button class="btn sm" (click)="startReset(u)">Reset password</button>
+                @if (!u.builtin && !isMe(u)) { <button class="btn sm danger" (click)="remove(u)">Delete</button> }
               </td>
             </tr>
           } @empty {
             <tr><td colspan="7" class="empty">No user matches.</td></tr>
           }
         </tbody>
-      </table>
+      </table></div>
     </section>
   `,
 })
@@ -139,7 +135,6 @@ export class UserSettingsComponent {
     const q = this.query().trim().toLowerCase();
     return q ? this.users().filter((u) => [u.username, u.name ?? '', u.email ?? ''].some((s) => s.toLowerCase().includes(q))) : this.users();
   });
-  inAdminTenant = computed(() => this.auth.user()?.active_tenant === 'admin');
 
   constructor() {
     this.load();
@@ -158,6 +153,29 @@ export class UserSettingsComponent {
 
   isAdminRole(role: string): boolean {
     return role === 'admin' || role === 'superadmin';
+  }
+
+  /** The signed-in account (not a same-id user of a tenant the super admin opened). */
+  isMe(u: User): boolean {
+    const me = this.auth.user();
+    return !!me && me.tenant === me.active_tenant && u.id === me.id;
+  }
+
+  builtinHint(): string {
+    return this.auth.user()?.active_tenant === 'master'
+      ? 'Super admin: user name, role and status cannot change.'
+      : 'Built-in sign-in user of this tenant (same name as the tenant ID): user name, role and status cannot change.';
+  }
+
+  nameInput(u: User, e: Event): void {
+    const el = e.target as HTMLInputElement;
+    el.value = u.username = el.value.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60);
+  }
+
+  /** New or changed names: small letters and digits; older names may stay as they are. */
+  nameOk(u: User): boolean {
+    const old = u.id ? this.users().find((x) => x.id === u.id)?.username : undefined;
+    return u.username === old || (/^[a-z0-9]{2,60}$/.test(u.username) && !['admin', 'administrator'].includes(u.username));
   }
 
   access(u: User): string {
@@ -208,7 +226,7 @@ export class UserSettingsComponent {
       next: () => {
         this.editing.set(null);
         this.load();
-        if (u.id === this.auth.user()?.id && !this.auth.visiting()) this.auth.reload();
+        if (u.id === this.auth.user()?.id) this.auth.reload();
       },
       error: (e) => this.error.set(errorText(e)),
     });
@@ -218,7 +236,8 @@ export class UserSettingsComponent {
     const ok = await this.confirm.ask({
       title: 'Delete user?',
       message: `You are about to delete the user "${u.username}".`,
-      details: ['They can no longer sign in.', 'They are removed from all projects and stop getting alerts.'],
+      details: ['They can no longer sign in.', 'They are removed from all projects and stop getting alerts.',
+        'History keeps their name, marked as deleted. The user name can be used again for a new user.'],
       typeToConfirm: u.username,
       action: 'Delete user',
     });
