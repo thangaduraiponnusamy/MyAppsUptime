@@ -108,9 +108,6 @@ export class ApiService {
   updateTenant(slug: string, body: { name: string; active: boolean }) {
     return this.http.put<Tenant>(`${this.base}/tenants/${slug}`, body);
   }
-  resetTenantAdmin(slug: string, password: string) {
-    return this.http.post<{ username: string }>(`${this.base}/tenants/${slug}/reset-admin`, { password });
-  }
   deleteTenant(slug: string) { return this.http.delete<void>(`${this.base}/tenants/${slug}`); }
 
   general() { return this.http.get<GeneralSettings>(`${this.base}/settings/general`); }

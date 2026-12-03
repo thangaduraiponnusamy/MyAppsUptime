@@ -44,7 +44,6 @@ import { Tenant, TenantCreate } from '../../core/models';
           <label>Tenant name <input name="en" [(ngModel)]="e.name" required /></label>
           @if (!e.is_default) {
             <label class="check"><input type="checkbox" name="ea" [(ngModel)]="e.active" /> Active (users can sign in, checks run)</label>
-            <label>New admin password <input name="ep" type="password" [(ngModel)]="resetPw" autocomplete="new-password" placeholder="Leave empty to keep" /></label>
           }
           @if (error()) { <p class="error full">{{ error() }}</p> }
           <div class="row full">
@@ -88,7 +87,6 @@ export class TenantSettingsComponent {
   creating = signal<TenantCreate | null>(null);
   editing = signal<Tenant | null>(null);
   error = signal('');
-  resetPw = '';
   slugTouched = false;
 
   count(n: number, word: string): string {
@@ -129,7 +127,6 @@ export class TenantSettingsComponent {
   edit(t: Tenant): void {
     this.error.set('');
     this.creating.set(null);
-    this.resetPw = '';
     this.editing.set({ ...t });
   }
 
@@ -137,20 +134,12 @@ export class TenantSettingsComponent {
     const e = this.editing()!;
     this.api.updateTenant(e.slug, { name: e.name.trim(), active: e.active }).subscribe({
       next: () => {
-        if (!this.resetPw) return this.done();
-        this.api.resetTenantAdmin(e.slug, this.resetPw).subscribe({
-          next: (r) => { alert(`New password set for ${r.username}. They must change it at next sign-in.`); this.done(); },
-          error: (err) => this.error.set(errorText(err)),
-        });
+        this.editing.set(null);
+        this.load();
+        this.auth.reload();
       },
       error: (err) => this.error.set(errorText(err)),
     });
-  }
-
-  private done(): void {
-    this.editing.set(null);
-    this.load();
-    this.auth.reload();
   }
 
   open(t: Tenant): void {
