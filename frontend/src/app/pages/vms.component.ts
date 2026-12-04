@@ -38,6 +38,45 @@ function whole(v: unknown, low: number, high: number): boolean {
   return v !== null && v !== '' && Number.isInteger(n) && n >= low && n <= high;
 }
 
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** Plain-English text for a 5-field cron, e.g. "0 1 * * *" -> "Every day at 01:00". '' when not understood. */
+export function cronText(expr: string | null | undefined): string {
+  const f = (expr ?? '').trim().split(/\s+/);
+  if (f.length !== 5) return '';
+  const [mi, hr, dom, mon, dow] = f;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const n = (s: string, low: number, high: number) => {
+    if (!/^\d+$/.test(s) || +s < low || +s > high) throw new Error();
+    return +s;
+  };
+  const every = (s: string) => /^\*\/\d+$/.test(s) ? n(s.slice(2), 1, 59) : 0;
+  const list = (s: string, low: number, high: number, name: (v: number) => string) =>
+    s.split(',').map((p) => {
+      const r = p.split('-');
+      if (r.length === 2) return `${name(n(r[0], low, high))} to ${name(n(r[1], low, high))}`;
+      return name(n(p, low, high));
+    }).join(', ');
+  try {
+    let time: string;
+    if (mi === '*' && hr === '*') time = 'every minute';
+    else if (every(mi) && hr === '*') time = `every ${every(mi)} minutes`;
+    else if (hr === '*') time = `every hour at minute ${list(mi, 0, 59, String)}`;
+    else if (every(hr)) time = `every ${every(hr)} hours at minute ${list(mi, 0, 59, String)}`;
+    else if (/^\d+-\d+$/.test(hr)) time = `every hour from ${list(hr, 0, 23, (h) => `${pad(h)}:${pad(n(mi, 0, 59))}`)}`;
+    else time = 'at ' + hr.split(',').map((h) => `${pad(n(h, 0, 23))}:${pad(n(mi, 0, 59))}`).join(', ');
+    const days: string[] = [];
+    if (dom !== '*') days.push(`on day ${list(dom, 1, 31, String)} of the month`);
+    if (dow !== '*') days.push(`${dom !== '*' ? 'or ' : ''}on ${list(dow, 0, 7, (d) => DAYS[d])}`);
+    if (mon !== '*') days.push(`in ${list(mon, 1, 12, (m) => MONTHS[m - 1])}`);
+    const text = days.length ? `${time}, ${days.join(' ')}` : time.startsWith('at ') ? `every day ${time}` : time;
+    return text[0].toUpperCase() + text.slice(1);
+  } catch {
+    return '';
+  }
+}
+
 function hostOf(mon: Monitor): string {
   const t = (mon.target || '').trim();
   if (!t || mon.type === 'push' || mon.type === 'docker') return '';
@@ -349,7 +388,10 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
             <input name="cron" class="mono" [(ngModel)]="j.schedule" maxlength="100" placeholder="0 3 * * *" spellcheck="false"
               [class.bad]="bad(jErr, 'cron')" (blur)="seen.add('cron')" />
             @if (bad(jErr, 'cron'); as e) { <small class="error">{{ e }}</small> }
-            @else { <small class="muted">minute hour day month weekday. Empty = only when you click Run now.</small> }
+            @else {
+              @if (cronText(j.schedule); as t) { <small class="muted"><b>{{ t }}</b> (server time).</small> }
+              @else { <small class="muted">minute hour day month weekday. Empty = only when you click Run now.</small> }
+            }
           </label>
           <label>{{ j.kind === 'command' ? 'Time limit per command (seconds)' : 'Time limit (seconds)' }}
             <input name="timeout" type="number" min="10" max="86400" [(ngModel)]="j.timeout_sec" [class.bad]="bad(jErr, 'timeout')" (blur)="seen.add('timeout')" />
@@ -371,7 +413,7 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
                 <tr [class.sel]="openJob()?.id === x.id">
                   <td><b>{{ x.name }}</b><div class="hint">{{ describe(x) }}</div></td>
                   <td><span [class]="pill(x.running ? 'running' : x.status)">{{ x.running ? 'running' : x.status }}</span></td>
-                  <td class="hide-sm"><span class="mono">{{ x.schedule || 'Manual' }}</span>
+                  <td class="hide-sm"><span class="mono" [title]="cronText(x.schedule)">{{ x.schedule || 'Manual' }}</span>
                     @if (x.next_run) { <div class="hint">Next {{ x.next_run | date: 'MMM d, HH:mm' }}</div> }
                     @else if (x.schedule && !x.enabled) { <div class="hint">Off</div> }
                   </td>
@@ -460,6 +502,7 @@ export class VmsComponent implements OnDestroy {
   source: 'new' | 'monitor' | 'local' = 'new';
   showPw = false;
   readonly archives = ARCHIVES;
+  readonly cronText = cronText;
   tried = false;
   seen = new Set<string>();
   picked = signal(new Set<number>());
