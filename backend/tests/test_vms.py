@@ -299,6 +299,20 @@ def test_machine_in_use_and_access(client, su, stubs):
     assert client.delete(f"{M}/{m['id']}", headers=su).status_code == 204
 
 
+def test_bulk_run_and_delete(client, su, stubs):
+    m = add_machine(client, su, stubs("a"))
+    ids = [client.post(J, json={"name": f"j{i}", "machine_ids": [m["id"]], "steps": ["echo hi"]}, headers=su).json()["id"]
+           for i in range(3)]
+    assert client.post(f"{J}/bulk", json={"ids": [], "action": "run"}, headers=su).status_code == 422
+    r = client.post(f"{J}/bulk", json={"ids": ids + [999], "action": "run"}, headers=su).json()
+    assert r["done"] == 3 and r["skipped"] == []
+    for i in ids:
+        runs = client.get(f"{J}/{i}/runs", headers=su).json()
+        assert len(runs) == 1 and wait(client, su, i, runs[0]["id"])["status"] == "ok"
+    r = client.post(f"{J}/bulk", json={"ids": ids[:2], "action": "delete"}, headers=su).json()
+    assert r["done"] == 2 and [j["id"] for j in client.get(J, headers=su).json()] == ids[2:]
+
+
 def test_secrets_never_in_audit_or_list(client, su):
     body = {"name": "k", "host": "10.0.0.9", "username": "u", "auth": "key", "private_key": "-----BEGIN X-----",
             "key_passphrase": "PhraseX", "password": PW}

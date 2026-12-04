@@ -1006,6 +1006,40 @@ def run_job(job_id: int, user: Principal = Depends(_jobs_user)):
         _bad(exc, status.HTTP_409_CONFLICT)
 
 
+class JobBulk(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=1000)
+    action: Literal["run", "delete"]
+
+
+@jobs_api.post("/bulk")
+def bulk_jobs(body: JobBulk, user: Principal = Depends(_jobs_user)):
+    """Run or delete many jobs at once. Running, unknown or not allowed jobs are skipped and named."""
+    if body.action == "delete" and not user.is_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin can delete jobs")
+    done, skipped, todo = 0, [], []
+    with _db(user.active) as db:
+        allowed = None if user.is_admin else (access.edit_projects(db, user) or set())
+        for job in db.scalars(select(VmJob).where(VmJob.id.in_(set(body.ids))).order_by(VmJob.name)).all():
+            if allowed is not None and job.project_id not in allowed:
+                skipped.append(f"{job.name}: not allowed")
+            elif (user.active, job.id) in _running:
+                skipped.append(f"{job.name}: already running")
+            elif body.action == "delete":
+                db.execute(delete(VmJobRun).where(VmJobRun.job_id == job.id))
+                db.delete(job)
+                done += 1
+            else:
+                todo.append((job.id, job.name))
+        db.commit()
+    for job_id, name in todo:
+        try:
+            start_job(user.active, job_id)
+            done += 1
+        except VmError as exc:
+            skipped.append(f"{name}: {exc}")
+    return {"done": done, "skipped": skipped}
+
+
 @jobs_api.get("/{job_id}/runs")
 def job_runs(job_id: int, user: Principal = Depends(_jobs_user)):
     with _db(user.active) as db:

@@ -118,6 +118,10 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
               max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; margin: 0; }
     tr.pick { cursor: pointer; }
     tr.sel td { background: var(--surface-2); }
+    th.cb, td.cb { width: 28px; padding-right: 0; }
+    .jobs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .jobs-bar .search { flex: 1 1 220px; max-width: 320px; }
+    .jobs-bar .spacer { flex: 1; }
     td .hint { margin-top: 2px; }
     td .hint.mono { overflow-wrap: normal; word-break: normal; }
     form.s-box { max-width: 760px; }
@@ -407,11 +411,31 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
         </form>
         }
 
+          @if (jobs().length) {
+          <div class="jobs-bar">
+            <input class="search" placeholder="Search name, server or project..." [value]="jobQuery()" (input)="jobQuery.set($any($event.target).value)" />
+            <div class="segmented">
+              @for (f of jobFilters; track f.value) {
+                <button type="button" class="chip" [class.active]="jobFilter() === f.value" (click)="jobFilter.set(f.value)">{{ f.label }}</button>
+              }
+            </div>
+            <span class="spacer"></span>
+            @if (pickedJobs().length) {
+              <span class="muted-strong">{{ pickedJobs().length }} selected</span>
+              <button class="btn sm primary" (click)="runSelected()" [disabled]="busy()">Run now</button>
+              @if (isAdmin()) { <button class="btn sm danger" (click)="deleteSelected()" [disabled]="busy()">Delete</button> }
+              <button class="btn sm" (click)="clearPicked()">Clear</button>
+            }
+          </div>
+          }
           <table>
-            <thead><tr><th>Name</th><th>Status</th><th class="hide-sm">Schedule</th><th class="hide-sm">Last run</th><th></th></tr></thead>
+            <thead><tr>
+              @if (canAdd()) { <th class="cb"><input type="checkbox" title="Select all shown" [checked]="allJobsPicked()" (change)="pickAllJobs()" [disabled]="!pickableJobs().length" /></th> }
+              <th>Name</th><th>Status</th><th class="hide-sm">Schedule</th><th class="hide-sm">Last run</th><th></th></tr></thead>
             <tbody>
-              @for (x of jobs(); track x.id) {
-                <tr [class.sel]="openJob()?.id === x.id">
+              @for (x of shownJobs(); track x.id) {
+                <tr [class.sel]="openJob()?.id === x.id || pickedIds().has(x.id!)">
+                  @if (canAdd()) { <td class="cb"><input type="checkbox" [checked]="pickedIds().has(x.id!)" (change)="pickJob(x)" [disabled]="!canChange(x)" [title]="canChange(x) ? 'Select' : 'You can only view this job'" /></td> }
                   <td><b>{{ x.name }}</b><div class="hint">{{ describe(x) }}</div></td>
                   <td><span [class]="pill(x.running ? 'running' : x.status)">{{ x.running ? 'running' : x.status }}</span></td>
                   <td class="hide-sm"><span class="mono" [title]="cronText(x.schedule)">{{ x.schedule || 'Manual' }}</span>
@@ -427,7 +451,8 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
                   </td>
                 </tr>
               } @empty {
-                <tr><td colspan="5" class="empty">No jobs yet.{{ machines().length || !canAdd() ? '' : (isAdmin() ? ' Add a server first.' : ' No server is shared with your projects yet.') }}</td></tr>
+                @if (jobs().length) { <tr><td [attr.colspan]="canAdd() ? 6 : 5" class="empty">No jobs match your search.</td></tr> }
+                @else { <tr><td [attr.colspan]="canAdd() ? 6 : 5" class="empty">No jobs yet.{{ machines().length || !canAdd() ? '' : (isAdmin() ? ' Add a server first.' : ' No server is shared with your projects yet.') }}</td></tr> }
               }
             </tbody>
           </table>
@@ -477,6 +502,25 @@ export class VmsComponent implements OnDestroy {
   tab = signal<'machines' | 'jobs'>('machines');
   machines = signal<Machine[]>([]);
   jobs = signal<VmJob[]>([]);
+  readonly jobFilters = [
+    { value: 'all', label: 'All' }, { value: 'failed', label: 'Failed' }, { value: 'running', label: 'Running' }, { value: 'ok', label: 'OK' },
+  ] as const;
+  jobQuery = signal('');
+  jobFilter = signal<'all' | 'failed' | 'running' | 'ok'>('all');
+  pickedIds = signal(new Set<number>());
+  shownJobs = computed(() => {
+    const q = this.jobQuery().trim().toLowerCase();
+    const f = this.jobFilter();
+    return this.jobs().filter((x) => {
+      const state = x.running ? 'running' : x.status;
+      if (f !== 'all' && state !== f) return false;
+      return !q || `${x.name} ${this.describe(x)}`.toLowerCase().includes(q);
+    });
+  });
+  pickableJobs = computed(() => this.shownJobs().filter((x) => this.canChange(x)));
+  // Only jobs still shown by the search and filter count as selected
+  pickedJobs = computed(() => this.pickableJobs().filter((x) => this.pickedIds().has(x.id!)));
+  allJobsPicked = computed(() => this.pickableJobs().length > 0 && this.pickedJobs().length === this.pickableJobs().length);
   jobProject = signal<number | null>(null);
   serverProjects = signal(new Set<number>());
   projectItems = computed(() => this.store.projects().map((p) => ({ id: p.id!, label: p.name })));
@@ -780,7 +824,74 @@ export class VmsComponent implements OnDestroy {
     this.jobForm.set(true);
   }
 
-  runJob(x: VmJob): void {
+  pickJob(x: VmJob): void {
+    const next = new Set(this.pickedIds());
+    next.has(x.id!) ? next.delete(x.id!) : next.add(x.id!);
+    this.pickedIds.set(next);
+  }
+
+  clearPicked(): void {
+    this.pickedIds.set(new Set());
+  }
+
+  pickAllJobs(): void {
+    const all = !this.allJobsPicked();
+    const next = new Set(this.pickedIds());
+    for (const x of this.pickableJobs()) all ? next.add(x.id!) : next.delete(x.id!);
+    this.pickedIds.set(next);
+  }
+
+  private names(list: VmJob[]): string[] {
+    return [...list.slice(0, 8).map((x) => x.name), ...(list.length > 8 ? [`and ${list.length - 8} more`] : [])];
+  }
+
+  private bulk(list: VmJob[], action: 'run' | 'delete'): void {
+    this.busy.set(true);
+    this.api.bulkVmJobs(list.map((x) => x.id!), action).subscribe({
+      next: (r) => {
+        this.busy.set(false);
+        this.pickedIds.set(new Set());
+        if (action === 'delete' && list.some((x) => x.id === this.openJob()?.id)) this.openJob.set(null);
+        const did = `${r.done} ${r.done === 1 ? 'job' : 'jobs'} ${action === 'run' ? 'started' : 'deleted'}.`;
+        this.say(r.skipped.length ? `${did} Skipped: ${r.skipped.join('; ')}` : did, r.skipped.length > 0);
+        this.loadJobs();
+      },
+      error: this.oops,
+    });
+  }
+
+  async runSelected(): Promise<void> {
+    const list = this.pickedJobs();
+    const n = list.length;
+    const ok = await this.confirm.ask({
+      title: `Run ${n} ${n === 1 ? 'job' : 'jobs'} now?`,
+      message: 'They start right away, all at the same time. Jobs that are already running are skipped.',
+      details: this.names(list),
+      action: `Run ${n} now`,
+    });
+    if (ok) this.bulk(list, 'run');
+  }
+
+  async deleteSelected(): Promise<void> {
+    const list = this.pickedJobs();
+    const n = list.length;
+    const ok = await this.confirm.ask({
+      title: `Delete ${n} ${n === 1 ? 'job' : 'jobs'}?`,
+      message: `You are about to delete ${n === 1 ? `the job "${list[0].name}"` : `${n} jobs`} and their run history.`,
+      details: this.names(list),
+      typeToConfirm: 'delete',
+      action: `Delete ${n}`,
+    });
+    if (ok) this.bulk(list, 'delete');
+  }
+
+  async runJob(x: VmJob): Promise<void> {
+    const ok = await this.confirm.ask({
+      title: 'Run job now?',
+      message: `"${x.name}" starts right away: ${this.what(x)}.`,
+      action: 'Run now',
+    });
+    if (!ok) return;
     this.api.runVmJob(x.id!).subscribe({
       next: (r) => {
         this.say(`${x.name} started.`);

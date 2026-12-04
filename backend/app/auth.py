@@ -63,7 +63,7 @@ SHARED_WRITES = re.compile(r"^(POST /api/monitors|PUT /api/monitors/\d+|POST /ap
                            r"|POST /api/maintenance|DELETE /api/maintenance/\d+"
                            r"|POST /api/status-pages|(PUT|DELETE) /api/status-pages/\d+"
                            r"|PUT /api/projects/\d+"
-                           r"|POST /api/vm-jobs|PUT /api/vm-jobs/\d+|POST /api/vm-jobs/\d+/run)$")
+                           r"|POST /api/vm-jobs|PUT /api/vm-jobs/\d+|POST /api/vm-jobs/(\d+/run|bulk))$")
 # On master the super admin has tenants, platform notices and the platform pages (general, notifications,
 # automation, security, audit log, server backup); everything else needs an opened tenant
 SUPER_PATHS = re.compile(r"^/api/(tenants|platform|settings/(general|defaults|smtp|server)|notifications|push"

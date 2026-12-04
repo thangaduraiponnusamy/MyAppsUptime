@@ -156,6 +156,9 @@ export class ApiService {
   createVmJob(body: VmJob) { return this.http.post<VmJob>(`${this.base}/vm-jobs`, body); }
   updateVmJob(id: number, body: VmJob) { return this.http.put<VmJob>(`${this.base}/vm-jobs/${id}`, body); }
   deleteVmJob(id: number) { return this.http.delete<void>(`${this.base}/vm-jobs/${id}`); }
+  bulkVmJobs(ids: number[], action: 'run' | 'delete') {
+    return this.http.post<{ done: number; skipped: string[] }>(`${this.base}/vm-jobs/bulk`, { ids, action });
+  }
   runVmJob(id: number) { return this.http.post<VmJobRun>(`${this.base}/vm-jobs/${id}/run`, {}); }
   vmJobRuns(id: number) { return this.http.get<VmJobRun[]>(`${this.base}/vm-jobs/${id}/runs`); }
   vmJobRun(id: number, runId: number) { return this.http.get<VmJobRun>(`${this.base}/vm-jobs/${id}/runs/${runId}`); }
