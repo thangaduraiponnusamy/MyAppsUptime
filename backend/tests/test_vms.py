@@ -161,8 +161,8 @@ def test_backup_between_machines_with_key(client, su, stubs, key):
     assert len(files) == 2 and all(f.name.startswith("app-data-") for f in files)
     with tarfile.open(files[-1]) as tar:
         names = tar.getnames()
-        assert tar.extractfile("app/data/sub/b.txt").read() == b"world"
-    assert "app/data/a.txt" in names and not any(n.endswith("secret.key") for n in names)
+        assert tar.extractfile("sub/b.txt").read() == b"world"
+    assert "a.txt" in names and not any(n.endswith("secret.key") for n in names)
     assert "Deleted 1 older copies" in r["output"]
 
     # missing folder is reported
@@ -207,14 +207,14 @@ def test_backup_archive_formats(client, su, stubs, tmp_path, fmt, monkeypatch):
     assert r["status"] == "ok", r["output"]
     (f,) = out.iterdir()  # the older .tar.gz copy was pruned too
     if fmt == "folder":
-        assert f.is_dir() and (f / "data" / "sub" / "b.txt").read_text() == "world"
+        assert f.is_dir() and (f / "sub" / "b.txt").read_text() == "world"
     elif fmt == "zip":
         with zipfile.ZipFile(f) as z:
-            assert z.read("data/sub/b.txt") == b"world" and "data/a.txt" in z.namelist()
+            assert z.read("sub/b.txt") == b"world" and "a.txt" in z.namelist()
     else:
         assert f.name.endswith(".tar")
         with tarfile.open(f, "r:") as tar:
-            assert tar.extractfile("data/sub/b.txt").read() == b"world"
+            assert tar.extractfile("sub/b.txt").read() == b"world"
     assert client.post(J, json={**body, "archive": "rar"}, headers=su).status_code == 422
 
 
@@ -231,8 +231,14 @@ def test_folder_backup_to_remote_keeps_newest(client, su, stubs):
         assert r["status"] == "ok", r["output"]
         time.sleep(1.1)
     (f,) = (dst.root / "copies").iterdir()
-    assert f.is_dir() and (f / "data" / "sub" / "b.txt").read_text() == "world"
+    assert f.is_dir() and (f / "sub" / "b.txt").read_text() == "world"
     assert "Deleted 1 older copies" in r["output"]
+
+
+def test_backup_paths_in_archive():
+    from app.vms import _arcs
+    assert _arcs(["/home/apps/appsVol"]) == [""]
+    assert _arcs(["/etc/nginx/", "/var/data", "/opt/data"]) == ["nginx", "data", "data-2"]
 
 
 def test_machine_input_rules(client, su):

@@ -353,6 +353,7 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
                 <textarea class="code" name="paths" [(ngModel)]="pathText" spellcheck="false" placeholder="/etc/nginx&#10;/var/lib/app/data"
                   [class.bad]="bad(jErr, 'paths')" (blur)="seen.add('paths')"></textarea>
                 @if (bad(jErr, 'paths'); as e) { <small class="error">{{ e }}</small> }
+                @else { <small class="muted">One folder: only what is inside it is copied. More lines: each goes into a folder with its last name (e.g. nginx, data).</small> }
               </label>
             } @else {
               <small class="muted full">Copies the newest daily backup of this app. The file secret.key is never copied.</small>
@@ -443,7 +444,7 @@ const ARCHIVES: { value: VmJob['archive']; label: string; hint: string }[] = [
               <thead><tr><th>Started</th><th>Result</th><th class="hide-sm">Started by</th><th class="hide-sm">Took</th><th class="hide-sm">Summary</th></tr></thead>
               <tbody>
                 @for (r of runs(); track r.id) {
-                  <tr class="pick" [class.sel]="run()?.id === r.id" (click)="showRun(r)">
+                  <tr class="pick" [class.sel]="run()?.id === r.id" (click)="run()?.id === r.id ? run.set(null) : showRun(r)">
                     <td class="nowrap">{{ r.started_at | date: 'MMM d, HH:mm:ss' }}</td>
                     <td><span [class]="pill(r.status)">{{ r.status }}</span></td>
                     <td class="hide-sm">{{ r.trigger === 'manual' ? 'Manual' : 'Schedule' }}</td>
@@ -800,7 +801,7 @@ export class VmsComponent implements OnDestroy {
   private loadRuns(jobId: number, select?: number): void {
     this.api.vmJobRuns(jobId).subscribe((list) => {
       this.runs.set(list);
-      const current = select ?? this.run()?.id ?? list[0]?.id;
+      const current = select ?? this.run()?.id;
       const r = list.find((x) => x.id === current);
       if (r) this.showRun(r);
     });

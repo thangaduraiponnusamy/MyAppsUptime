@@ -457,22 +457,22 @@ def _add_remote(arch: "_Archive", sftp: paramiko.SFTPClient, path: str, arc: str
         for child in sorted(sftp.listdir_attr(path), key=lambda a: a.filename):
             if stat.S_ISLNK(child.st_mode or 0):
                 continue
-            count += _add_remote(arch, sftp, f"{path.rstrip('/')}/{child.filename}", f"{arc}/{child.filename}", out)
+            count += _add_remote(arch, sftp, f"{path.rstrip('/')}/{child.filename}", _join(arc, child.filename), out)
         return count
     if not stat.S_ISREG(attr.st_mode) or PurePosixPath(path).name == "secret.key":
         return 0
     with sftp.open(path, "rb") as f:
         f.prefetch()
-        arch.add_stream(arc, f, attr.st_size, attr.st_mtime or 0, (attr.st_mode or 0o644) & 0o777)
+        arch.add_stream(arc or PurePosixPath(path).name, f, attr.st_size, attr.st_mtime or 0, (attr.st_mode or 0o644) & 0o777)
     return 1
 
 
 def _add_local(arch: "_Archive", path: Path, arc: str) -> int:
     if path.is_dir():
-        return sum(_add_local(arch, p, f"{arc}/{p.name}") for p in sorted(path.iterdir()) if not p.is_symlink())
+        return sum(_add_local(arch, p, _join(arc, p.name)) for p in sorted(path.iterdir()) if not p.is_symlink())
     if not path.is_file() or path.name == "secret.key":  # the app key never leaves this server
         return 0
-    arch.add_file(path, arc)
+    arch.add_file(path, arc or path.name)
     return 1
 
 
@@ -534,8 +534,22 @@ class _Archive:
             self.tar.add(path, arcname=arc, recursive=False)
 
 
-def _arc(path: str) -> str:
-    return PurePosixPath(path.replace("\\", "/")).as_posix().lstrip("/") or "root"
+def _join(arc: str, name: str) -> str:
+    return f"{arc}/{name}" if arc else name
+
+
+def _arcs(paths: list[str]) -> list[str]:
+    """One path: its contents go to the top of the backup. More paths: each under its own last folder name."""
+    if len(paths) == 1:
+        return [""]
+    out: list[str] = []
+    for p in paths:
+        base = PurePosixPath(p.replace("\\", "/").rstrip("/")).name or "root"
+        name, i = base, 2
+        while name in out:
+            name, i = f"{base}-{i}", i + 1
+        out.append(name)
+    return out
 
 
 def _pack(db, job: VmJob, target: Path, out: _Log) -> int:
@@ -559,20 +573,20 @@ def _pack(db, job: VmJob, target: Path, out: _Log) -> int:
         if src.local:
             if not allowed:
                 raise VmError(LOCAL_OFF)
-            for p in job.paths:
+            for p, arc in zip(job.paths, _arcs(job.paths)):
                 path = Path(p)
                 if not path.exists():
                     raise VmError(f"{p}: not found on this server")
-                n = _add_local(tar, path, _arc(p))
+                n = _add_local(tar, path, arc)
                 out.add(f"  {p}: {n} files\n")
                 count += n
             return count
         client, _ = connect(src)
         try:
             sftp = client.open_sftp()
-            for p in job.paths:
+            for p, arc in zip(job.paths, _arcs(job.paths)):
                 try:
-                    n = _add_remote(tar, sftp, p, _arc(p), out)
+                    n = _add_remote(tar, sftp, p, arc, out)
                 except FileNotFoundError:
                     raise VmError(f"{p}: not found on {src.name}") from None
                 out.add(f"  {p}: {n} files\n")
