@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -18,9 +19,10 @@ from sqlalchemy.orm import Session
 from . import audit, crypto, notifier, tenancy
 from .actions import _page
 from .auth import ACCOUNT_LOCK_AFTER, ACCOUNT_LOCK_MIN, Principal, end_all_sessions, require_admin
-from .config import get_setting
+from .config import get_setting, put_setting
 from .models import BlockedIp, FailedLogin, LoginEvent, User, aware, utcnow
-from .schemas import BlockedIpOut, FailedLoginOut, FailedLoginsOut, IpBlockIn, LockedAccountOut, UnlockIn
+from .schemas import (BlockedIpOut, FailedLoginOut, FailedLoginsOut, IpBlockIn, LockedAccountOut, TrustedNetworks,
+                      UnlockIn)
 
 log = logging.getLogger(__name__)
 
@@ -84,20 +86,14 @@ def _local(general: dict, at: datetime) -> str:
     return f"{at.astimezone(zone):%Y-%m-%d %H:%M:%S} ({tz})"
 
 
-def notify_admins(tenant: str, key: str, subject: str, lines: list[str]) -> None:
-    """Email the admins of the tenant (when known) and the super admins."""
-    config = _mail_config(tenant or tenancy.DEFAULT)
+def notify_super(key: str, subject: str, lines: list[str]) -> None:
+    """Email the super admins (verified email only)."""
+    config = _mail_config(tenancy.DEFAULT)
     if config is None:
         return
-    emails: list[str] = []
-    for slug, role in dict.fromkeys(((tenancy.DEFAULT, "superadmin"),) + (((tenant, "admin"),) if tenant else ())):
-        if not tenancy.exists(slug):
-            continue
-        with tenancy.session_for(slug) as db:
-            query = select(User.email).where(User.role == role, User.active.is_(True), User.email.is_not(None))
-            if role == "superadmin":
-                query = query.where(User.email_verified.is_(True))
-            emails += [e for e in db.scalars(query) if e and e not in emails]
+    with tenancy.session_for(tenancy.DEFAULT) as db:
+        emails = sorted({e for e in db.scalars(select(User.email).where(
+            User.role == "superadmin", User.active.is_(True), User.email_verified.is_(True))) if e})
     if not emails or _throttled(key):
         return
     smtp, general = config
@@ -146,24 +142,24 @@ def record_failure(username: str, tenant: str, ip: str, device: str, reason: str
     team = f"team {tenancy.name(tenant)}" if tenant else "no such user"
     where = [f"User name: {name} ({team})", f"IP address: {ip or '-'}", f"Device: {device or '-'}"]
     if locked_now:
-        notify_admins(tenant, f"user|{name}", f"account {name} locked",
+        notify_super(f"user|{name}", f"account {name} locked",
                             [f"The account was locked for {ACCOUNT_LOCK_MIN} minutes after "
                              f"{ACCOUNT_LOCK_AFTER} wrong passwords in a row.", ""] + where)
     # Unknown user names cannot lock, so alert as early as a real account would lock
     elif by_user >= (ALERT_FAILS if tenant else ACCOUNT_LOCK_AFTER):
-        notify_admins(tenant, f"user|{name}", f"{by_user} failed sign-ins for {name}",
+        notify_super(f"user|{name}", f"{by_user} failed sign-ins for {name}",
                             [f"{by_user} failed sign-ins for this user name in the last hour.",
                              f"Last reason: {reason}.", ""] + where)
     # One address trying several user names
     if blocked_now:
         minutes = int(BLOCK_FOR.total_seconds() // 60)
-        notify_admins(tenant, f"block|{ip}", f"address {ip} blocked",
+        notify_super(f"block|{ip}", f"address {ip} blocked",
                             [f"{blocked_now} failed sign-ins in the last {int(BLOCK_WINDOW.total_seconds() // 60)} minutes, "
                              f"so this address may not sign in for {minutes} minutes (super admins still can).",
                              "The admin of the tenant can unblock it in Settings > Security.", "",
                              f"IP address: {ip}", f"Device: {device or '-'}", f"Last user name: {name}"])
     elif by_ip >= ALERT_FAILS and users > 1:
-        notify_admins(tenant, f"ip|{ip}", f"{by_ip} failed sign-ins from {ip}",
+        notify_super(f"ip|{ip}", f"{by_ip} failed sign-ins from {ip}",
                             [f"{by_ip} failed sign-ins for {users} user names from one address in the last hour.", "",
                              f"IP address: {ip}", f"Device: {device or '-'}"])
 
@@ -239,6 +235,45 @@ def unlock(body: UnlockIn, me: Principal = Depends(require_admin)):
 
 # ---------- sign-in from a new device or address ----------
 
+def trusted(slug: str, ip: str) -> bool:
+    """True when the address is in the tenant's or the master's trusted networks."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    for s in dict.fromkeys((tenancy.DEFAULT, slug)):
+        if not tenancy.exists(s):
+            continue
+        with tenancy.session_for(s) as db:
+            nets = get_setting(db, "trusted")["networks"]
+        for n in nets:
+            try:
+                if addr in ipaddress.ip_network(n["network"], strict=False):
+                    return True
+            except (ValueError, KeyError, TypeError):
+                continue
+    return False
+
+
+@admin.get("/trusted", response_model=TrustedNetworks)
+def get_trusted(me: Principal = Depends(require_admin)):
+    with tenancy.session_for(me.active) as db:
+        return TrustedNetworks(**get_setting(db, "trusted"))
+
+
+@admin.put("/trusted", response_model=TrustedNetworks)
+def put_trusted(body: TrustedNetworks, me: Principal = Depends(require_admin)):
+    seen, nets = set(), []
+    for n in body.networks:
+        if n.network not in seen:
+            seen.add(n.network)
+            nets.append(n.model_dump())
+    with tenancy.session_for(me.active) as db:
+        put_setting(db, "trusted", {"networks": nets})
+        db.commit()
+        return TrustedNetworks(**get_setting(db, "trusted"))
+
+
 def is_new_place(db: Session, user: User, ip: str, device: str) -> bool:
     """True when the user signed in before, but never from this address or this device. Call before logging this one."""
     ok = select(LoginEvent.id).where(LoginEvent.user_id == user.id, LoginEvent.username == user.username,
@@ -252,15 +287,17 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def make_token(slug: str, user: User) -> str:
+def make_token(slug: str, user: User, ip: str = "") -> str:
     payload = {"t": slug, "u": user.id, "n": user.username, "e": int(time.time()) + LINK_DAYS * 86400}
+    if ip:
+        payload["ip"] = ip
     body = _b64(json.dumps(payload, separators=(",", ":")).encode())
-    return f"{body}.{crypto.sign('not-me', body)}"
+    return f"{body}.{crypto.sign('trust-ip' if ip else 'not-me', body)}"
 
 
-def read_token(token: str) -> dict | None:
+def read_token(token: str, purpose: str = "not-me") -> dict | None:
     body, _, sig = token.partition(".")
-    if not body or not hmac.compare_digest(sig.encode(), crypto.sign("not-me", body).encode()):
+    if not body or not hmac.compare_digest(sig.encode(), crypto.sign(purpose, body).encode()):
         return None
     try:
         data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
@@ -272,7 +309,7 @@ def read_token(token: str) -> dict | None:
 
 
 def new_place_email(slug: str, user: User, ip: str, device: str) -> None:
-    if not user.email or (lock_exempt(slug, user) and not user.email_verified):
+    if not user.email or (lock_exempt(slug, user) and not user.email_verified) or trusted(slug, ip):
         return
     config = _mail_config(slug)
     if config is None:
@@ -290,6 +327,13 @@ def new_place_email(slug: str, user: User, ip: str, device: str) -> None:
                   f"{app_url}/api/account/not-me/{make_token(slug, user)}", ""]
     lines.append("If this was NOT you, change your password now." if exempt or not app_url
                  else "Then ask your admin to set a new password for you.")
+    if app_url and ip and user.role in ("admin", "superadmin"):
+        where = "all teams" if slug == tenancy.DEFAULT else "your team"
+        lines += ["", f"If this was you from a trusted network (office, VPN), open this link to add {ip} to the "
+                      f"trusted networks of {where}; sign-ins from there get no such email (valid {LINK_DAYS} days):",
+                  f"{app_url}/api/account/trust/{make_token(slug, user, ip)}"]
+    elif ip:
+        lines += ["", "Sign-ins from trusted networks get no such email. Your admin can add networks in Settings > Security."]
     deliver(smtp, [user.email], "New sign-in to your MyAppsUptime account", "\n".join(lines))
 
 
@@ -348,3 +392,46 @@ def not_me(token: str, request: Request):
             "All sessions are signed out and the account is locked. Ask your admin to unlock it "
             "and set a new password for you.")
     return _page("Account secured", text)
+
+
+def _trust_user(token: str) -> tuple[dict, str] | None:
+    """(token data, network) when the link is valid and its user may still manage trusted networks."""
+    data = read_token(token, "trust-ip")
+    if data is None:
+        return None
+    try:
+        network = str(ipaddress.ip_network(str(data.get("ip")), strict=False))
+    except ValueError:
+        return None
+    with tenancy.session_for(data["t"]) as db:
+        user = _user(db, data)
+        if user is None or not user.active or user.role not in ("admin", "superadmin"):
+            return None
+    return data, network
+
+
+@links.get("/trust/{token}", response_class=HTMLResponse)
+def trust_confirm(token: str):
+    found = _trust_user(token)
+    if found is None:
+        return _invalid()
+    data, network = found
+    where = "all teams" if data["t"] == tenancy.DEFAULT else f"team {tenancy.name(data['t'])}"
+    return _page(f"Trust {network}", f"Sign-ins from {network} will get no new sign-in email ({where}).",
+                 "Add to trusted networks")
+
+
+@links.post("/trust/{token}", response_class=HTMLResponse)
+def trust(token: str, request: Request):
+    found = _trust_user(token)
+    if found is None:
+        return _invalid()
+    data, network = found
+    with tenancy.session_for(data["t"]) as db:
+        nets = list(get_setting(db, "trusted")["networks"])
+        if not any(n.get("network") == network for n in nets):
+            nets.append({"network": network, "note": f"added from email by {data['n']}"})
+            put_setting(db, "trusted", {"networks": nets})
+            audit.record(db, request, data["n"], "trusted network", "settings", network, "added from email link")
+            db.commit()
+    return _page("Network trusted", f"{network} is now in Trusted networks (Settings > Security).")

@@ -516,6 +516,23 @@ class IpBlockIn(BaseModel):
     hours: int = Field(24, ge=1, le=24 * 365)
 
 
+class TrustedNetwork(BaseModel):
+    network: str = Field(max_length=64)
+    note: str = Field(default="", max_length=120)
+
+    @field_validator("network")
+    @classmethod
+    def valid_network(cls, value: str) -> str:
+        try:
+            return str(ipaddress.ip_network(value.strip(), strict=False))
+        except ValueError:
+            raise ValueError(f"{value} is not an IP address or network (CIDR)") from None
+
+
+class TrustedNetworks(BaseModel):
+    networks: list[TrustedNetwork] = Field(default_factory=list, max_length=500)
+
+
 class UnlockIn(BaseModel):
     tenant: str = Field(default="", max_length=30)  # only for the super admin on master; admins unlock in their tenant
     username: str = Field(min_length=1, max_length=60)

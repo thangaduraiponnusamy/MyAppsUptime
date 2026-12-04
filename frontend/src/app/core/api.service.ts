@@ -2,7 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Subject, tap } from 'rxjs';
 import {
-  AdminDefaults, AlertEvent, AuditEvent, AuditFilter, BlockedIp, Channel, DashboardData, DatabaseInfo, ExportData, FailedLogin, GeneralSettings, Heartbeat, Incident, LockedAccount, LoginEvent, Maintenance, Monitor, MonitorInput,
+  AdminDefaults, AlertEvent, AuditEvent, AuditFilter, BlockedIp, TrustedNetwork, Channel, DashboardData, DatabaseInfo, ExportData, FailedLogin, GeneralSettings, Heartbeat, Incident, LockedAccount, LoginEvent, Maintenance, Monitor, MonitorInput,
   Notice, Probe, Project, PublicStatus, SessionInfo, SmtpSettings, Stats, StatusPage, Summary, Tenant, TenantCreate, User, UserName,
   Machine, VmJob, VmJobRun, FeatureSettings, ServerSettings,
 } from './models';
@@ -101,6 +101,10 @@ export class ApiService {
   }
   unlockAccount(tenant: string, username: string) {
     return this.http.post<void>(`${this.base}/security/accounts/unlock`, { tenant, username });
+  }
+  trusted() { return this.http.get<{ networks: TrustedNetwork[] }>(`${this.base}/security/trusted`); }
+  saveTrusted(body: { networks: TrustedNetwork[] }) {
+    return this.http.put<{ networks: TrustedNetwork[] }>(`${this.base}/security/trusted`, body);
   }
 
   tenants() { return this.http.get<Tenant[]>(`${this.base}/tenants`); }

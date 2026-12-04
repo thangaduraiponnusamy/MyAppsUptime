@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ApiService, errorText } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
-import { BlockedIp, LockedAccount, FailedLogin, LoginEvent, ROLE_LABEL, ServerSettings, SessionInfo } from '../../core/models';
+import { BlockedIp, LockedAccount, FailedLogin, LoginEvent, ROLE_LABEL, ServerSettings, SessionInfo, TrustedNetwork } from '../../core/models';
 import { ConfirmService } from '../../core/confirm.service';
 import { PrefsService } from '../../core/prefs.service';
 import { IconComponent } from '../../shared/icon.component';
@@ -198,6 +198,22 @@ import { DayRange, RangePickerComponent, rangeQuery } from '../../shared/range-p
       </section>
     }
 
+    @if (auth.canManage()) {
+      <section class="s-section">
+        <h3>Trusted networks</h3>
+        <p class="muted">Sign-ins from these networks get no "new sign-in" email
+          ({{ auth.onMaster() ? 'applies to all teams' : 'applies to this team' }}). Failed sign-in alerts are still sent.
+          One per line: IP or CIDR (IPv4 or IPv6), then an optional note. Host names are not supported.</p>
+        <div class="s-fields">
+          <label class="full">Networks
+            <textarea rows="6" [(ngModel)]="trustedText" placeholder="165.225.122.0/23 Zscaler&#10;2400:7aa0:1700::/40"></textarea>
+          </label>
+        </div>
+        <div class="row"><button class="btn primary" (click)="saveTrusted()">Save</button>
+          @if (trustedNotice()) { <span class="muted">{{ trustedNotice() }}</span> }</div>
+      </section>
+    }
+
     @if (auth.onMaster() && server(); as s) {
       <section class="s-section">
         <h3>Monitor targets</h3>
@@ -289,6 +305,8 @@ export class SecuritySettingsComponent {
   server = signal<ServerSettings | null>(null);
   cidrs = '';
   targetNotice = signal('');
+  trustedText = '';
+  trustedNotice = signal('');
 
   constructor() {
     effect(() => {
@@ -298,6 +316,7 @@ export class SecuritySettingsComponent {
     this.loadSessions();
     this.email = this.auth.user()?.email ?? '';
     if (this.auth.canManage()) this.loadFails();
+    if (this.auth.canManage()) this.api.trusted().subscribe((t) => this.setTrusted(t));
     if (this.auth.onMaster()) this.api.server().subscribe((s) => this.setServer(s));
   }
 
@@ -308,6 +327,19 @@ export class SecuritySettingsComponent {
 
   fixed(key: string): boolean {
     return !!this.server()?.env_fixed?.includes(key);
+  }
+
+  private setTrusted(t: { networks: TrustedNetwork[] }): void {
+    this.trustedText = t.networks.map((n) => `${n.network} ${n.note}`.trim()).join('\n');
+  }
+
+  saveTrusted(): void {
+    const networks = this.trustedText.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+      .map((l) => { const [network, ...note] = l.split(/\s+/); return { network, note: note.join(' ') }; });
+    this.api.saveTrusted({ networks }).subscribe({
+      next: (t) => { this.setTrusted(t); this.trustedNotice.set('Saved.'); },
+      error: (e) => this.trustedNotice.set(errorText(e)),
+    });
   }
 
   saveTargets(): void {

@@ -122,9 +122,17 @@ def mails(monkeypatch):
     with tenancy.session_for(MAIN) as db:
         db.scalar(select(User).where(User.username == "main")).email = "boss@example.com"
         db.commit()
+    with tenancy.session_for(tenancy.DEFAULT) as db:
+        root_user = db.scalar(select(User).where(User.username == "admin2"))
+        root_user.email, root_user.email_verified = "root@example.com", True
+        db.commit()
     yield sent
     with tenancy.session_for(MAIN) as db:
         db.scalar(select(User).where(User.username == "main")).email = None
+        db.commit()
+    with tenancy.session_for(tenancy.DEFAULT) as db:
+        root_user = db.scalar(select(User).where(User.username == "admin2"))
+        root_user.email, root_user.email_verified = None, False
         db.commit()
 
 
@@ -141,7 +149,8 @@ def test_failed_logins_page_alerts_and_unlock(client, su, mails):
         client.post("/api/auth/login", json={"username": "guarduser", "password": "bad-bad-bad"})
     mine = [s for to, s, _ in mails if "guarduser" in s]
     # Lock email at the 3rd, the 5-in-an-hour email is held back (one per hour per account)
-    assert mine == ["MyAppsUptime security: account guarduser locked"] and mails[0][0] == ["boss@example.com"]
+    assert mine == ["MyAppsUptime security: account guarduser locked"] and mails[0][0] == ["root@example.com"]
+    assert not [m for m in mails if "boss@example.com" in m[0]]  # super admins only, not the tenant admin
     assert "bad-bad-bad" not in str(mails)
 
     data = client.get("/api/security/failed-logins", headers=su).json()
@@ -159,7 +168,10 @@ def test_failed_logins_page_alerts_and_unlock(client, su, mails):
     client.post("/api/auth/login", json={"username": "no-such-person", "password": "x"})
     events = client.get("/api/security/failed-logins", headers=su).json()["events"]
     assert not any(e["username"] == "no-such-person" for e in events)  # unknown users belong to no tenant
-    assert not [s for _, s, _ in mails if "no-such-person" in s]  # only the super admin would get these
+    assert not [s for _, s, _ in mails if "no-such-person" in s]  # first try: no email yet
+    for _ in range(2):
+        client.post("/api/auth/login", json={"username": "no-such-person", "password": "x"})
+    assert [to for to, s, _ in mails if "no-such-person" in s] == [["root@example.com"]]
 
     plain = {"username": "guardmember", "password": "Member1234", "role": "member"}
     assert client.post("/api/users", json=plain, headers=su).status_code == 201
@@ -215,6 +227,38 @@ def test_new_device_email_and_not_me_link(client, su, mails):
     assert any(a["username"] == "traveluser" and a["reported"] for a in locked)
     client.post("/api/security/accounts/unlock", json={"tenant": MAIN, "username": "traveluser"}, headers=su)
     assert client.post("/api/auth/login", json=login).status_code == 200
+
+
+def test_trusted_networks(client, su, root, mails):
+    bad = client.put("/api/security/trusted", json={"networks": [{"network": "maa2.sme.zscaler.net"}]}, headers=su)
+    assert bad.status_code == 422 and "not an IP address" in bad.text
+    nets = [{"network": "165.225.122.12", "note": "Zscaler"}, {"network": "2400:7aa0:1700::/40"}]
+    saved = client.put("/api/security/trusted", json={"networks": nets}, headers=su).json()["networks"]
+    assert [n["network"] for n in saved] == ["165.225.122.12/32", "2400:7aa0:1700::/40"]
+    assert login_guard.trusted(MAIN, "2400:7aa0:1710::3c") and not login_guard.trusted("guardco", "165.225.122.12")
+    client.put("/api/security/trusted", json={"networks": [{"network": "136.226.252.0/23"}]}, headers=root)
+    assert login_guard.trusted("guardco", "136.226.253.9")  # master list applies to all teams
+
+    with tenancy.session_for(MAIN) as db:
+        boss = db.scalar(select(User).where(User.username == "main"))
+        login_guard.new_place_email(MAIN, boss, "165.225.122.12", "Firefox on Windows")
+        assert not mails  # trusted: no email
+        login_guard.new_place_email(MAIN, boss, "198.51.100.7", "Firefox on Windows")
+    link = next(line for line in mails[0][2].splitlines() if "/api/account/trust/" in line)
+    path = link.removeprefix("https://up.example.com")
+    assert client.get(path + "x").status_code == 400
+    assert "Add to trusted networks" in client.get(path).text
+    assert client.post(path).status_code == 200
+    assert login_guard.trusted(MAIN, "198.51.100.7")
+    client.put("/api/security/trusted", json={"networks": []}, headers=su)
+    client.put("/api/security/trusted", json={"networks": []}, headers=root)
+
+    body = {"username": "trustmember", "password": "Trust12345", "role": "member", "email": "m@example.com"}
+    assert client.post("/api/users", json=body, headers=su).status_code == 201
+    with tenancy.session_for(MAIN) as db:
+        member = db.scalar(select(User).where(User.username == "trustmember"))
+        login_guard.new_place_email(MAIN, member, "198.51.100.8", "Edge on Windows")
+    assert "/api/account/trust/" not in mails[-1][2] and "Your admin can add" in mails[-1][2]
 
 
 def test_ip_block(client, su, mails, monkeypatch):

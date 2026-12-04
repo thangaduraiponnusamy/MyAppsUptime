@@ -324,6 +324,11 @@ export interface BlockedIp {
   reason: string;
 }
 
+export interface TrustedNetwork {
+  network: string;
+  note: string;
+}
+
 export interface Project {
   id?: number;
   name: string;

@@ -82,7 +82,7 @@ Data is stored in the `myappsuptime-data` Docker volume.
 | Projects | Projects, their members, contributors and how they send alerts |
 | Users | Add users, set role, projects or single services, how they get alerts, reset a password |
 | Features | Admins: share Maintenance, Status pages and Automation with readers, contributors or single users |
-| Security | Your account, password, how you get alerts (Email, Telegram, ...), active sessions. Readers, contributors and the super admin also see their own sign-ins. Admins: failed sign-ins. Super admin: failed sign-ins of all teams, monitor targets, and his email, shown as Verified or Not verified. To verify, he enters the 6-digit code sent to it. Security alerts and password reset emails go only to a verified email. After a wrong sign-in the password field is cleared |
+| Security | Your account, password, how you get alerts (Email, Telegram, ...), active sessions. Readers, contributors and the super admin also see their own sign-ins. Admins: failed sign-ins and trusted networks (IP/CIDR, no new sign-in email from there; master list applies to all teams). Super admin: failed sign-ins of all teams, monitor targets, and his email, shown as Verified or Not verified. To verify, he enters the 6-digit code sent to it. Security alerts and password reset emails go only to a verified email. After a wrong sign-in the password field is cleared |
 | Sign-in (Auth0) | Super admin: Auth0 sign-in for all tenants |
 | Audit log | Admins and super admin: every sign-in and every change. Search, filter by type and time, CSV export |
 | Backup | Export and import as JSON. Super admin: daily database backup, keep days, Backup now, DNS cache |

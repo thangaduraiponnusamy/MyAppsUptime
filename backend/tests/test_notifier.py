@@ -15,6 +15,17 @@ def channel(type_, url=""):
     return type("C", (), {"type": type_, "url": url, "name": type_})()
 
 
+def test_text_mail_keeps_line_breaks(monkeypatch):
+    sent = []
+    monkeypatch.setattr(notifier, "_send_mail", lambda smtp, msg: sent.append(msg))
+    body = "Hello <x>,\n\nOpen this link:\nhttps://up.example.com/api/account/not-me/a.b"
+    assert asyncio.run(notifier.send_text({"host": "h", "from_addr": "f@x"}, ["a@x"], "S", body)) is None
+    html = sent[0].get_body(("html",)).get_content()
+    assert "Hello &lt;x&gt;,<br>" in html
+    assert '<a href="https://up.example.com/api/account/not-me/a.b"' in html
+    assert sent[0].get_body(("plain",)).get_content().strip() == body
+
+
 @pytest.fixture
 def alert():
     ctx = notifier.alert_context({"app_url": "https://uptime.example.com", "timezone": "Asia/Kolkata"})

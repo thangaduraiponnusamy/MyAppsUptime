@@ -25,6 +25,8 @@ DEFAULTS = {
                "allow_private_targets": False, "allowed_cidrs": []},
     # master tenant only; set by the super admin on the Tenants page
     "platform": {"open_tenants": True},
+    # sign-ins from these networks get no "new sign-in" email; master's list applies to all tenants
+    "trusted": {"networks": []},
 }
 
 SERVER_ENV = {"backup_enabled": "BACKUP_ENABLED", "backup_keep_days": "BACKUP_KEEP_DAYS", "dns_cache": "DNS_CACHE",

@@ -2,6 +2,7 @@ import asyncio
 import base64
 import logging
 import os
+import re
 import smtplib
 import ssl
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ log = logging.getLogger(__name__)
 
 COLORS = {"up": "#16a34a", "down": "#dc2626", "degraded": "#d97706", "warning": "#ea580c", "maintenance": "#2563eb"}
 LOGO_PNG = Path(__file__).with_name("logo.png").read_bytes()
+_URL = re.compile(r"https?://[^\s<>\"']+")
 # Inline image, so it shows even when the server is not reachable from Teams
 LOGO_DATA_URI = "data:image/png;base64," + base64.b64encode(LOGO_PNG).decode()
 
@@ -305,6 +307,15 @@ async def send_text(smtp: dict | None, recipients: list[str], subject: str, body
     msg["From"] = smtp["from_addr"]
     msg["To"] = ", ".join(recipients)
     msg.set_content(body)
+    # Outlook joins the lines of plain-text mails, so also send HTML with real line breaks
+    html = "<br>\n".join(_URL.sub(lambda m: f'<a href="{m[0]}" style="color:#007993">{m[0]}</a>', escape(line))
+                         for line in body.splitlines())
+    msg.add_alternative(
+        f'<div style="background:#f1f5f9;padding:24px 12px;font-family:Segoe UI,Arial,sans-serif;font-size:14px">'
+        f'<div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;'
+        f'padding:20px 24px;color:#0f172a;line-height:1.5;overflow-wrap:anywhere">{html}</div></div>',
+        subtype="html",
+    )
     try:
         await asyncio.to_thread(_send_mail, smtp, msg)
     except (OSError, smtplib.SMTPException) as exc:
