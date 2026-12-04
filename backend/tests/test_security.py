@@ -210,7 +210,7 @@ def test_new_device_email_and_not_me_link(client, su, mails):
     assert client.post(path).status_code == 200
     assert client.get("/api/auth/me", headers=auth(token)).status_code == 401
     assert client.post("/api/auth/login", json=login).status_code == 401
-    assert any("traveluser reported" in s for _, s, _ in mails)
+    assert [to for to, s, _ in mails if "account was secured" in s] == [["t@example.com"]]  # owner only
     locked = client.get("/api/security/failed-logins", headers=su).json()["locked"]
     assert any(a["username"] == "traveluser" and a["reported"] for a in locked)
     client.post("/api/security/accounts/unlock", json={"tenant": MAIN, "username": "traveluser"}, headers=su)

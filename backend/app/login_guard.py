@@ -335,11 +335,15 @@ def not_me(token: str, request: Request):
         audit.record(db, request, user.username, "reported sign-in", "account", user.username,
                      f"This wasn't me link: {done}", user.id)
         db.commit()
-        name = user.username
-    notify_admins(slug, f"report|{name}", f"{name} reported a sign-in that was not them",
-                        [f"The user clicked \"This wasn't me\" in a new sign-in email: {done}.",
-                         "" if exempt else "The admin of the tenant can unlock it in Settings > Security.", "",
-                         f"User name: {name} (team {tenancy.name(slug)})"])
+        name, email = user.username, user.email
+    # Only the owner gets this mail; admins see the locked account in Settings > Security
+    config = _mail_config(slug)
+    if email and config and not _throttled(f"report|{slug}|{name}"):
+        smtp, general = config
+        lines = [f"You clicked \"This wasn't me\" in a new sign-in email: {done}.",
+                 "Change your password now." if exempt else "Ask your admin to unlock the account and set a new password.",
+                 "", f"User name: {name} (team {tenancy.name(slug)})", f"Time: {_local(general, utcnow())}"]
+        deliver(smtp, [email], "MyAppsUptime security: your account was secured", "\n".join(lines))
     text = ("All sessions are signed out. Change your password now." if exempt else
             "All sessions are signed out and the account is locked. Ask your admin to unlock it "
             "and set a new password for you.")
