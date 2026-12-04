@@ -1,10 +1,10 @@
 import { Component, computed, inject, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService, errorText } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
-import { MONITOR_TYPES, MonitorInput, MonitorType, Probe } from '../core/models';
+import { MONITOR_TYPES, Machine, MonitorInput, MonitorType, Probe, WATCH_TYPES } from '../core/models';
 import { MonitorStore } from '../core/monitor-store.service';
 import { Option } from '../shared/multi-select.component';
 import { SelectComponent } from '../shared/select.component';
@@ -32,10 +32,39 @@ const URL_TYPES: MonitorType[] = [...HTTP_TYPES, 'security'];
           </select>
         </label>
         <label>Friendly name <input formControlName="name" placeholder="Payments API" /></label>
-        @if (type() !== 'push') {
+        @if (type() !== 'push' && !isWatch()) {
           <label>Run from
             <app-select formControlName="probe_id" [options]="probeOptions()" />
           </label>
+        }
+
+        @if (type() === 'image') {
+          <label class="full">Image
+            <input formControlName="target" placeholder="nginx:1.27.0 or ghcr.io/org/app" />
+          </label>
+          <label>Only tags matching (optional)
+            <input formControlName="keyword" placeholder="1\\.\\d+\\.\\d+-alpine" />
+          </label>
+          <label>User (private registry, optional) <input formControlName="watch_user" autocomplete="off" /></label>
+          <label>Password or token
+            <span class="row nowrap">
+              <input [type]="showPassword() ? 'text' : 'password'" formControlName="watch_password" autocomplete="new-password"
+                [placeholder]="secretSet() ? 'Saved - leave empty to keep' : ''" />
+              <button type="button" class="btn sm" (click)="showPassword.set(!showPassword())">{{ showPassword() ? 'Hide' : 'Show' }}</button>
+            </span>
+          </label>
+          <p class="hint full">With a tag (nginx:1.27.0) you see when a newer version is out. With latest or no tag you see the newest version tag,
+            or when the latest image itself changes. The password is stored encrypted and never shown again.</p>
+        } @else if (type() === 'file') {
+          <label>Server
+            <app-select formControlName="machine_id" [options]="machineOptions()" placeholder="Pick a server" />
+          </label>
+          <label>File or folder path <input formControlName="target" placeholder="/etc/nginx/nginx.conf" /></label>
+          <p class="hint full">Checks the size and change time over SSH (servers from Automation). Down if the file is missing.</p>
+        }
+        @if (isWatch()) {
+          <label class="inline full"><input type="checkbox" formControlName="notify_changes" />
+            Alert me (email and channels of the project) when it changes</label>
         }
 
         @if (type() === 'docker') {
@@ -44,11 +73,11 @@ const URL_TYPES: MonitorType[] = [...HTTP_TYPES, 'security'];
           </label>
           <p class="hint full">Up = running, Degraded = unhealthy, Down = stopped or missing. Needs the Docker socket on the machine that runs the check
             (usually a private location; see Settings &gt; Private locations).</p>
-        } @else if (type() !== 'push') {
+        } @else if (type() !== 'push' && !isWatch()) {
           <label class="full">{{ isUrl() ? 'URL' : 'Hostname or IP' }}
             <input formControlName="target" [placeholder]="isUrl() ? 'https://example.com/health' : 'example.com'" />
           </label>
-        } @else {
+        } @else if (!isWatch()) {
           <p class="hint full">A unique push URL is created after saving. Call it from your job; if no call arrives within the interval, the monitor goes DOWN.</p>
         }
 
@@ -88,9 +117,11 @@ const URL_TYPES: MonitorType[] = [...HTTP_TYPES, 'security'];
 
         <div class="section-title">Performance &amp; SLA</div>
         <label>SLA target (%) <input type="number" step="0.01" formControlName="sla_target" /></label>
+        @if (!isWatch()) {
         <label>Slow response threshold (ms, optional) <input type="number" formControlName="latency_threshold_ms" /></label>
         <label class="inline full"><input type="checkbox" formControlName="anomaly_detection" />
           Smart latency anomaly detection (flags DEGRADED when response time stays far above the normal baseline for 3 checks in a row)</label>
+        }
         <label class="inline full"><input type="checkbox" formControlName="badge_enabled" />
           Enable badge (public SVG images anyone with the link can see; turning it off breaks old links)</label>
 
@@ -127,10 +158,13 @@ export class MonitorFormComponent {
   id = Number(this.route.snapshot.paramMap.get('id')) || null;
   error = signal('');
   saving = signal(false);
+  showPassword = signal(false);
+  secretSet = signal(false);
+  private startType = (MONITOR_TYPES.find((t) => t.value === this.route.snapshot.queryParamMap.get('type'))?.value ?? 'http') as MonitorType;
 
   form = this.fb.nonNullable.group({
     name: ['', [Validators.required, Validators.maxLength(120)]],
-    type: ['http' as MonitorType],
+    type: [this.startType],
     target: [''],
     port: [null as number | null],
     keyword: [''],
@@ -138,7 +172,7 @@ export class MonitorFormComponent {
     json_expected: [''],
     method: ['GET' as MonitorInput['method']],
     expected_status: ['200-399'],
-    interval_sec: [60, [Validators.min(20)]],
+    interval_sec: [WATCH_TYPES.includes(this.startType) ? 3600 : 60, [Validators.min(20)]],
     timeout_sec: [10, [Validators.min(1), Validators.max(60)]],
     retries: [0, [Validators.min(0), Validators.max(5)]],
     down_after: [null as number | null, [Validators.min(1), Validators.max(20)]],
@@ -153,9 +187,16 @@ export class MonitorFormComponent {
     probe_id: [null as number | null],
     min_grade: ['B' as MonitorInput['min_grade']],
     tags: [''],
+    watch_user: [''],
+    watch_password: [''],
+    machine_id: [null as number | null],
+    notify_changes: [true],
   });
 
-  type = toSignal(this.form.controls.type.valueChanges, { initialValue: 'http' as MonitorType });
+  type = toSignal(this.form.controls.type.valueChanges, { initialValue: this.startType });
+  isWatch = computed(() => WATCH_TYPES.includes(this.type()));
+  machines = signal<Machine[]>([]);
+  machineOptions = computed<Option<number | null>[]>(() => this.machines().map((x) => ({ id: x.id!, label: x.name })));
   isUrl = computed(() => URL_TYPES.includes(this.type()));
   isHttp = computed(() => HTTP_TYPES.includes(this.type()));
   parents = computed(() => this.store.monitors().filter((m) => m.id !== this.id));
@@ -170,8 +211,16 @@ export class MonitorFormComponent {
 
   constructor() {
     this.api.probes().subscribe({ next: (p) => this.probes.set(p), error: () => this.probes.set([]) });
+    (this.auth.canManage() ? this.api.machines() : this.api.jobServers())
+      .subscribe({ next: (list) => this.machines.set(list), error: () => this.machines.set([]) });
+    // Watchers change slowly: a new one checks hourly unless set otherwise
+    this.form.controls.type.valueChanges.pipe(takeUntilDestroyed()).subscribe((t) => {
+      const interval = this.form.controls.interval_sec;
+      if (!this.id && !interval.dirty) interval.setValue(WATCH_TYPES.includes(t) ? 3600 : 60);
+    });
     if (this.id) {
-      this.api.monitor(this.id).subscribe((m) =>
+      this.api.monitor(this.id).subscribe((m) => {
+        this.secretSet.set(!!m.watch_secret_set);
         this.form.patchValue({
           ...m,
           keyword: m.keyword ?? '',
@@ -179,8 +228,12 @@ export class MonitorFormComponent {
           json_expected: m.json_expected ?? '',
           tags: m.tags.join(', '),
           badge_enabled: !!m.badge_enabled,
-        }),
-      );
+          watch_user: m.watch_user ?? '',
+          watch_password: '',
+          machine_id: m.machine_id ?? null,
+          notify_changes: m.notify_changes ?? true,
+        });
+      });
     }
   }
 
@@ -199,7 +252,10 @@ export class MonitorFormComponent {
       latency_threshold_ms: v.latency_threshold_ms || null,
       notify_repeat_min: v.notify_repeat_min || null,
       down_after: v.down_after || null,
-      probe_id: v.type === 'push' ? null : v.probe_id,
+      probe_id: v.type === 'push' || WATCH_TYPES.includes(v.type) ? null : v.probe_id,
+      watch_user: v.type === 'image' ? v.watch_user.trim() || null : null,
+      watch_password: v.type === 'image' ? v.watch_password || null : null,
+      machine_id: v.type === 'file' ? v.machine_id : null,
       tags: v.tags.split(',').map((t) => t.trim()).filter(Boolean),
     };
     this.saving.set(true);

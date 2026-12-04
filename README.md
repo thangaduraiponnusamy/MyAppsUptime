@@ -57,6 +57,8 @@ Python (FastAPI) backend + Angular frontend, shipped as **one Docker image**.
 | REST API with OpenAPI docs | Limited | Yes (`/docs`) |
 | **Private locations** (probe in your home/office LAN) | No | Yes |
 | Docker container status | Yes | Yes |
+| **New container image versions** (Docker Hub, GHCR, private registry with password) | No | Yes |
+| **File changed on a server** (over SSH) | No | Yes |
 | amd64 and arm64 images (Raspberry Pi) | Yes | Yes |
 
 ## Quick start (Docker)

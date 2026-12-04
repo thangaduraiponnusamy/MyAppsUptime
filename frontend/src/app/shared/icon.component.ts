@@ -15,6 +15,7 @@ const PATHS: Record<string, string> = {
   cog: 'M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4',
   plus: 'M12 5v14M5 12h14',
   check: 'M5 12l5 5 9-10',
+  package: 'M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8',
   x: 'M6 6l12 12M18 6L6 18',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
   lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',

@@ -19,7 +19,7 @@ from .models import Monitor, NotificationChannel
 
 log = logging.getLogger(__name__)
 
-COLORS = {"up": "#16a34a", "down": "#dc2626", "degraded": "#d97706", "warning": "#ea580c", "maintenance": "#2563eb"}
+COLORS = {"up": "#16a34a", "down": "#dc2626", "degraded": "#d97706", "warning": "#ea580c", "maintenance": "#2563eb", "update": "#7c3aed"}
 LOGO_PNG = Path(__file__).with_name("logo.png").read_bytes()
 _URL = re.compile(r"https?://[^\s<>\"']+")
 # Inline image, so it shows even when the server is not reachable from Teams

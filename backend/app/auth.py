@@ -59,7 +59,7 @@ def client_ip(request: Request) -> str:
 # Members may only change these (everything else that is not GET needs an admin)
 MEMBER_WRITES = re.compile(r"^/api/(incidents/\d+/ack|monitors/\d+/(check|snooze)|push/(subscribe|test))$")
 # Contributor writes; each of these handlers checks the project and the shared feature itself
-SHARED_WRITES = re.compile(r"^(POST /api/monitors|PUT /api/monitors/\d+|POST /api/monitors/\d+/(pause|resume)"
+SHARED_WRITES = re.compile(r"^(POST /api/monitors|PUT /api/monitors/\d+|POST /api/monitors/\d+/(pause|resume|seen)"
                            r"|POST /api/maintenance|DELETE /api/maintenance/\d+"
                            r"|POST /api/status-pages|(PUT|DELETE) /api/status-pages/\d+"
                            r"|PUT /api/projects/\d+"

@@ -10,11 +10,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import access, audit, notifier, probes, tenancy
+from . import access, audit, notifier, probes, tenancy, vms
 from .auth import Principal, get_db, require_admin, require_user, visible_monitor_ids
-from .checks import Blocked, CheckResult, guard_host, target_host
-from .models import (AlertEvent, Heartbeat, Incident, IncidentAck, MaintenanceWindow, Monitor, NotificationChannel,
-                     Probe, Project, StatusPage, aware, utcnow)
+from .checks import Blocked, CheckResult, guard_host, image_behind, target_host
+from .models import (AlertEvent, Heartbeat, Incident, IncidentAck, Machine, MaintenanceWindow, Monitor,
+                     NotificationChannel, Probe, Project, StatusPage, aware, utcnow)
 from .scheduler import record_result, scheduler, target_policy, tenant_config
 from .schemas import (AckIn, AlertEventOut, ChannelIn, ChannelOut, DashboardOut, DashboardPoint, ExportData,
                       HeartbeatOut,
@@ -96,6 +96,8 @@ def _monitor_out(db: Session, m: Monitor, uptime: float | None) -> MonitorOut:
     out.recent_latency = [lat for _, lat in recent]
     if m.probe_id is not None:
         out.probe_name = db.scalar(select(Probe.name).where(Probe.id == m.probe_id))
+    out.watch_secret_set = bool(m.watch_secret)
+    out.watch_behind = image_behind(m)
     return out
 
 
@@ -260,6 +262,33 @@ def _check_target(body: MonitorCreate) -> None:
         pass  # does not resolve now; the check itself reports it
 
 
+def _check_server(db: Session, user: Principal, body: MonitorCreate, project_id: int) -> None:
+    """File watchers read from a saved server: any for admins, else one shared with the monitor's project."""
+    if body.type != "file":
+        body.machine_id = None
+        return
+    server = db.get(Machine, body.machine_id) if body.machine_id else None
+    if server is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Pick a server")
+    if not user.is_admin and project_id not in (server.project_ids or []):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Pick a server shared with this project")
+    if server.local and not vms.local_commands(tenancy.tenant_of(db)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, vms.LOCAL_OFF)
+
+
+def _set_watch_secret(m: Monitor, body: MonitorCreate) -> None:
+    if body.type != "image":
+        m.watch_user = None
+    if not m.watch_user:
+        m.watch_secret = None
+    elif body.watch_password:
+        m.watch_secret = body.watch_password
+
+
+WATCH_KEYS = ("type", "target", "keyword", "machine_id")
+NOT_STORED = {"badge_enabled", "watch_password"}
+
+
 @router.post("/monitors", response_model=MonitorOut, status_code=status.HTTP_201_CREATED)
 def create_monitor(body: MonitorCreate, request: Request, db: Session = Depends(get_db),
                    user: Principal = Depends(require_user)):
@@ -269,7 +298,9 @@ def create_monitor(body: MonitorCreate, request: Request, db: Session = Depends(
     access.need_project(db, user, project_id)
     probes.check_probe(db, body.probe_id)
     _check_target(body)
-    m = Monitor(**body.model_dump(exclude={"project_id", "badge_enabled"}), project_id=project_id)
+    _check_server(db, user, body, project_id)
+    m = Monitor(**body.model_dump(exclude={"project_id", *NOT_STORED}), project_id=project_id)
+    _set_watch_secret(m, body)
     if m.type == "push":
         m.push_token = secrets.token_urlsafe(16)
     db.add(m)
@@ -295,8 +326,12 @@ def update_monitor(monitor_id: int, body: MonitorCreate, request: Request, db: S
     access.need_project(db, user, body.project_id)
     probes.check_probe(db, body.probe_id)
     _check_target(body)
-    for key, value in body.model_dump(exclude={"badge_enabled"}).items():
+    _check_server(db, user, body, body.project_id)
+    if any(getattr(m, k) != getattr(body, k) for k in WATCH_KEYS):
+        m.watch_value = m.watch_seen = m.watch_changed_at = None  # watching something else: new baseline
+    for key, value in body.model_dump(exclude=NOT_STORED).items():
         setattr(m, key, value)
+    _set_watch_secret(m, body)
     _set_badge(db, request, user, m, body.badge_enabled)
     if m.type == "push" and not m.push_token:
         m.push_token = secrets.token_urlsafe(16)
@@ -336,6 +371,15 @@ async def check_now(monitor_id: int, db: Session = Depends(get_db), user: Princi
         probes.run_now(db, m)
         return {"queued": True}
     return {"queued": scheduler.trigger(tenancy.tenant_of(db), m)}
+
+
+@router.post("/monitors/{monitor_id}/seen", response_model=MonitorOut)
+def mark_seen(monitor_id: int, db: Session = Depends(get_db), user: Principal = Depends(require_user)):
+    """Watchers: the newest version or change was looked at, so it is no longer shown as new."""
+    m = _editable_monitor(db, user, monitor_id)
+    m.watch_seen = m.watch_value
+    db.commit()
+    return _monitor_out(db, m, None)
 
 
 @router.post("/monitors/{monitor_id}/snooze", response_model=MonitorOut)
@@ -760,7 +804,7 @@ def import_config(body: ExportData, db: Session = Depends(get_db)):
         project_map[item.id] = project.id
     id_map: dict[int, Monitor] = {}
     for item in body.monitors:
-        data = item.model_dump(exclude={"id", "parent_id", "project_id", "probe_id", "badge_enabled"})
+        data = item.model_dump(exclude={"id", "parent_id", "project_id", "probe_id", "badge_enabled", "machine_id"})
         m = Monitor(**data, project_id=project_map.get(item.project_id) or default_project(db),
                     push_token=secrets.token_urlsafe(16) if item.type == "push" else None)
         db.add(m)

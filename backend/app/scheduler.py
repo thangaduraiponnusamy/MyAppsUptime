@@ -9,7 +9,7 @@ import httpx
 from sqlalchemy import delete, select
 
 from . import actions, backup, expiry, notifier, otel, tenancy, vms
-from .checks import CheckResult, TargetPolicy, run_check
+from .checks import CheckResult, TargetPolicy, run_check, tag_pattern, version_key
 from .config import get_setting, retention_days
 from .models import (AlertEvent, AuditEvent, Heartbeat, Incident, IncidentAck, LoginEvent, MaintenanceWindow, Monitor,
                      NotificationChannel, Probe, Project, User, aware, utcnow)
@@ -192,6 +192,7 @@ async def record_result(tenant: str, monitor_id: int, result: CheckResult) -> No
             m.security_findings = result.findings
         if result.ssl_expires_at:
             m.ssl_expires_at = result.ssl_expires_at
+        news = watch_change(m, result.value, now)
 
         open_incident = db.scalar(
             select(Incident).where(Incident.monitor_id == m.id, Incident.resolved_at.is_(None))
@@ -218,13 +219,35 @@ async def record_result(tenant: str, monitor_id: int, result: CheckResult) -> No
         if result.status in ("down", "degraded"):
             otel.export_failed_check(m.name, m.target, result.status, result.message, result.timings)
 
-        if not notify:
-            return
-        message = ("Still down: " if repeat and not changed else "") + result.message
-        incident_id = open_incident.id if open_incident is not None and not open_incident.resolved_at else None
-        channels, alert, emails, smtp = build_alert(db, tenant, m, status, message, incident_id=incident_id)
+        alerts = []
+        if news and m.notify_changes:
+            alerts.append(build_alert(db, tenant, m, "update", news[1], headline=news[0]))
+        if notify:
+            message = ("Still down: " if repeat and not changed else "") + result.message
+            incident_id = open_incident.id if open_incident is not None and not open_incident.resolved_at else None
+            alerts.append(build_alert(db, tenant, m, status, message, incident_id=incident_id))
 
-    await deliver(tenant, monitor_id, channels, alert, emails, smtp)
+    for channels, alert, emails, smtp in alerts:
+        await deliver(tenant, monitor_id, channels, alert, emails, smtp)
+
+
+def watch_change(m: Monitor, value: str | None, now) -> tuple[str, str] | None:
+    """Watchers: keep the newest value. The first one is the baseline; a later new one gives (headline, text)."""
+    if value is None or value == m.watch_value:
+        return None
+    old, m.watch_value, m.watch_changed_at = m.watch_value, value, now
+    if old is None:
+        m.watch_seen = value
+        return None
+    if m.type == "file":
+        return "File changed", f"{m.target} changed"
+    if value.startswith("sha256:"):
+        return "Image updated", f"{m.target} has a new image ({value[:19]})"
+    pattern = tag_pattern(m)
+    before, after = version_key(old, pattern), version_key(value, pattern)
+    if before is not None and after is not None and after <= before:
+        return None  # a tag was removed
+    return f"New version {value}", f"{m.target}: {old} -> {value}"
 
 
 def probe_alert(db, tenant: str, probe: Probe, status: str, message: str):
@@ -405,7 +428,10 @@ class Scheduler:
 
     async def _check(self, tenant: str, m: Monitor) -> None:
         try:
-            result = await run_check(m, target_policy())
+            if m.type == "file":
+                result = await asyncio.to_thread(vms.check_file, tenant, m.machine_id, m.target)
+            else:
+                result = await run_check(m, target_policy())
             # Push monitors record their UP beats when the push arrives
             if not (m.type == "push" and result.status == "up"):
                 await record_result(tenant, m.id, result)

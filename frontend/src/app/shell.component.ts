@@ -129,6 +129,7 @@ export class ShellComponent {
     { path: '/', label: 'Dashboard', icon: 'grid' },
     { path: '/activity', label: 'Alerts', icon: 'history' },
     { path: '/incidents', label: 'Incidents', icon: 'alert' },
+    { path: '/updates', label: 'Updates', icon: 'package' },
     { path: '/maintenance', label: 'Maintenance', icon: 'wrench', feature: 'maintenance' },
     { path: '/status-pages', label: 'Status pages', icon: 'globe', feature: 'status_pages' },
     { path: '/automation', label: 'Automation', icon: 'server', feature: 'automation', caption: 'Manage' },

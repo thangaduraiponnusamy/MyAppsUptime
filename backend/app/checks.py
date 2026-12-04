@@ -31,6 +31,7 @@ class CheckResult:
     ssl_expires_at: datetime | None = None
     timings: dict | None = None  # ms per phase: dns, connect, tls, ttfb, download, total
     findings: dict | None = None  # security monitors: grade and checklist
+    value: str | None = None  # watchers: newest version, image digest or file fingerprint
 
 
 # ---------- SSRF guard: checks run by the central server must not reach its own network ----------
@@ -87,6 +88,9 @@ def target_host(m: Monitor) -> tuple[str, int | None] | None:
         return urlparse(m.target).hostname or m.target, m.port or 443
     if m.type in ("tcp", "ping") and m.target:
         return m.target, m.port
+    if m.type == "image" and m.target:
+        host, _, port = image_ref(m.target)[0].partition(":")
+        return host, int(port) if port.isdigit() else 443
     return None
 
 
@@ -391,6 +395,162 @@ async def check_docker(m: Monitor) -> CheckResult:
     return CheckResult("up", None, f"Container is running ({health})" if health else "Container is running")
 
 
+# ---------- container image watcher (Docker Registry HTTP API v2) ----------
+
+DOCKER_HUB = "registry-1.docker.io"
+MANIFESTS = ", ".join((
+    "application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"))
+VERSION_TAG = re.compile(r"(v?)(\d+(?:\.\d+)*)(.*)")
+MAX_TAG_PAGES = 50
+
+
+def image_ref(target: str) -> tuple[str, str, str]:
+    """(registry, repository, tag) of e.g. nginx:1.27, ghcr.io/org/app or registry.example.com:5000/team/app:2."""
+    ref, tag = target.strip(), ""
+    if ":" in ref.rsplit("/", 1)[-1]:
+        ref, tag = ref.rsplit(":", 1)
+    first, _, rest = ref.partition("/")
+    if rest and ("." in first or ":" in first or first == "localhost"):
+        registry, repo = first.lower(), rest
+    else:
+        registry, repo = DOCKER_HUB, ref
+    if registry in ("docker.io", "index.docker.io"):
+        registry = DOCKER_HUB
+    if registry == DOCKER_HUB and "/" not in repo:
+        repo = f"library/{repo}"
+    return registry, repo, tag
+
+
+def version_key(tag: str, pattern: str | None = None) -> tuple[int, ...] | None:
+    """Numbers of a version tag (1.27.3-alpine -> (1, 27, 3)); None when the tag is not a version."""
+    if pattern:
+        if not re.fullmatch(pattern, tag):
+            return None
+        nums = re.findall(r"\d+", tag)
+        return tuple(int(n) for n in nums) if nums else None
+    m = re.fullmatch(r"v?(\d+(?:\.\d+)*)", tag)
+    return tuple(int(n) for n in m.group(1).split(".")) if m else None
+
+
+def tag_pattern(m: Monitor) -> str | None:
+    """Which tags count as versions: the user's filter, else the same shape as the pinned tag (1.27.0-alpine)."""
+    if m.keyword:
+        return m.keyword
+    tag = image_ref(m.target)[2]
+    found = VERSION_TAG.fullmatch(tag) if tag else None
+    return re.escape(found.group(1)) + r"\d+(?:\.\d+)*" + re.escape(found.group(3)) if found else None
+
+
+def image_behind(m: Monitor) -> bool:
+    """True when the image is pinned to a version and the registry has a newer one."""
+    tag, latest = image_ref(m.target)[2], getattr(m, "watch_value", None)
+    if m.type != "image" or not tag or not latest or latest.startswith("sha256:"):
+        return False
+    pattern = tag_pattern(m)
+    have, newest = version_key(tag, pattern), version_key(latest, pattern)
+    return have is not None and newest is not None and newest > have
+
+
+def _challenge(header: str) -> tuple[str, dict]:
+    scheme, _, rest = header.partition(" ")
+    return scheme.lower(), dict(re.findall(r'(\w+)="([^"]*)"', rest))
+
+
+class _Registry:
+    def __init__(self, client: httpx.AsyncClient, registry: str, repo: str, user: str, password: str,
+                 policy: TargetPolicy | None):
+        self.client, self.registry, self.repo, self.policy = client, registry, repo, policy
+        self.basic = httpx.BasicAuth(user, password) if user else None
+        self.auth: dict = {}
+
+    async def get(self, path: str, method: str = "GET", headers: dict | None = None) -> httpx.Response:
+        url = f"https://{self.registry}/v2/{self.repo}/{path}"
+        resp = await self.client.request(method, url, headers={**(headers or {}), **self.auth})
+        if resp.status_code == 401 and not self.auth:
+            await self._login(resp.headers.get("www-authenticate", ""))
+            resp = await self.client.request(method, url, headers={**(headers or {}), **self.auth})
+        if resp.status_code in (401, 403):
+            raise RuntimeError("Registry sign-in failed: check the user and password" if self.basic
+                               else "This image needs a user and password")
+        if resp.status_code == 404:
+            raise RuntimeError("Image or tag not found")
+        resp.raise_for_status()
+        return resp
+
+    async def _login(self, header: str) -> None:
+        scheme, params = _challenge(header)
+        if scheme == "basic" and self.basic:
+            self.auth = {"Authorization": _basic(self.basic)}
+            return
+        realm = params.get("realm", "")
+        if scheme != "bearer" or not realm.startswith("https://"):
+            raise RuntimeError("This image needs a user and password")
+        url = httpx.URL(realm)
+        await _guard(url.host, url.port, self.policy)
+        query = {"scope": params.get("scope") or f"repository:{self.repo}:pull"}
+        if params.get("service"):
+            query["service"] = params["service"]
+        resp = await self.client.get(realm, params=query, auth=self.basic)
+        if resp.status_code in (401, 403):
+            raise RuntimeError("Registry sign-in failed: check the user and password" if self.basic
+                               else "This image needs a user and password")
+        resp.raise_for_status()
+        data = resp.json()
+        token = data.get("token") or data.get("access_token")
+        if not token:
+            raise RuntimeError("Registry gave no access token")
+        self.auth = {"Authorization": f"Bearer {token}"}
+
+
+def _basic(auth: httpx.BasicAuth) -> str:
+    return next(auth.auth_flow(httpx.Request("GET", "https://x"))).headers["Authorization"]
+
+
+async def _tags(reg: _Registry) -> list[str]:
+    tags: list[str] = []
+    path = "tags/list?n=1000"
+    for _ in range(MAX_TAG_PAGES):
+        resp = await reg.get(path)
+        tags += resp.json().get("tags") or []
+        nxt = re.search(r'<([^>]+)>;\s*rel="?next"?', resp.headers.get("link", ""))
+        if not nxt or "?" not in nxt.group(1):
+            break
+        path = "tags/list?" + nxt.group(1).split("?", 1)[1]
+    return tags
+
+
+def _short(digest: str) -> str:
+    return digest[:19]
+
+
+async def check_image(m: Monitor, policy: TargetPolicy | None = None) -> CheckResult:
+    """Newest version tag of an image (or the digest of a tag like latest). Value changes = new version."""
+    start = time.perf_counter()
+    registry, repo, tag = image_ref(m.target)
+    pattern = tag_pattern(m)
+    async with httpx.AsyncClient(timeout=m.timeout_sec, follow_redirects=False) as client:
+        reg = _Registry(client, registry, repo, getattr(m, "watch_user", None) or "",
+                        getattr(m, "watch_secret", None) or "", policy)
+        if tag and pattern is None:
+            resp = await reg.get(f"manifests/{tag}", "HEAD", {"Accept": MANIFESTS})
+            digest = resp.headers.get("docker-content-digest") or ""
+            if not digest.startswith("sha256:"):
+                raise RuntimeError("Registry did not return the image digest")
+            return CheckResult("up", _elapsed_ms(start), f"{tag} is {_short(digest)}", value=digest)
+        versions = [(k, t) for t in await _tags(reg) if (k := version_key(t, pattern)) is not None]
+    if not versions:
+        return CheckResult("down", _elapsed_ms(start), "No version tags found. Set 'Only tags matching'.")
+    newest = max(versions, key=lambda v: (v[0], len(v[1])))[1]
+    latency = _elapsed_ms(start)
+    have = version_key(tag, pattern) if tag else None
+    if have is None:
+        return CheckResult("up", latency, f"Newest version {newest}", value=newest)
+    if version_key(newest, pattern) > have:
+        return CheckResult("up", latency, f"Update available: {tag} -> {newest}", value=newest)
+    return CheckResult("up", latency, f"{tag} is the newest version", value=newest)
+
+
 CHECKS = {
     "http": check_http,
     "keyword": check_http,
@@ -413,6 +573,9 @@ async def run_check(m: Monitor, policy: TargetPolicy | None = None) -> CheckResu
         try:
             if timer is not None:
                 result = await CHECKS[m.type](m, policy, timer)
+            elif m.type == "image":
+                await _guard(*(target_host(m) or (None, None)), policy)
+                result = await check_image(m, policy)
             else:
                 await _guard(*(target_host(m) or (None, None)), policy)
                 result = await CHECKS[m.type](m)

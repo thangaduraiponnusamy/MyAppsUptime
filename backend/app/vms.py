@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import zipfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -27,7 +27,7 @@ from sqlalchemy import delete, func, select
 
 from . import access, backup, notifier, tenancy
 from .auth import Principal, require_admin, require_user
-from .models import Machine, NotificationChannel, Project, VmJob, VmJobRun, aware, utcnow
+from .models import Machine, Monitor, NotificationChannel, Project, VmJob, VmJobRun, aware, utcnow
 
 log = logging.getLogger(__name__)
 machines_api = APIRouter(prefix="/api/machines")
@@ -387,6 +387,37 @@ def check_machine(slug: str, machine_id: int, trust_new: bool = False) -> Machin
     if not ok and trust_new:
         raise VmError(msg)
     return m
+
+
+def check_file(slug: str, machine_id: int | None, path: str):
+    """File watcher: size and change time of a file or folder on a saved server (the value changes when it does)."""
+    from .checks import CheckResult
+    start = time.perf_counter()
+    with _db(slug) as db:
+        m = db.get(Machine, machine_id) if machine_id else None
+        if m is None:
+            return CheckResult("down", None, "Pick a server for this file")
+        try:
+            if m.local:
+                if not local_commands(slug):
+                    return CheckResult("down", None, LOCAL_OFF)
+                st = os.stat(path)
+            else:
+                client, _ = connect(m)
+                try:
+                    st = client.open_sftp().stat(path)
+                finally:
+                    client.close()
+        except FileNotFoundError:
+            return CheckResult("down", None, f"{path} not found on {m.name}")
+        except PermissionError:
+            return CheckResult("down", None, f"No permission to read {path} on {m.name}")
+        except (VmError, OSError, paramiko.SSHException) as exc:
+            return CheckResult("down", None, str(exc)[:300])
+    when = datetime.fromtimestamp(int(st.st_mtime or 0), tz=timezone.utc)
+    kind = "Folder" if stat.S_ISDIR(st.st_mode or 0) else f"{st.st_size or 0:,} bytes"
+    return CheckResult("up", round((time.perf_counter() - start) * 1000, 1),
+                       f"{kind}, changed {when:%Y-%m-%d %H:%M} UTC", value=f"{st.st_size or 0}:{int(st.st_mtime or 0)}")
 
 
 # ---------- jobs ----------
@@ -881,6 +912,9 @@ def delete_machine(machine_id: int, me: Principal = Depends(require_admin)):
                 if machine_id in (j.machine_ids or []) or machine_id in (j.source_id, j.dest_id)]
         if used:
             raise HTTPException(status.HTTP_409_CONFLICT, f"Used by jobs: {', '.join(used)}")
+        watchers = db.scalars(select(Monitor.name).where(Monitor.type == "file", Monitor.machine_id == machine_id)).all()
+        if watchers:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Used by file watchers: {', '.join(watchers)}")
         db.delete(m)
         db.commit()
 

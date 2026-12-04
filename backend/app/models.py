@@ -14,7 +14,7 @@ class Monitor(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
-    type: Mapped[str] = mapped_column(String(20))  # http | keyword | json | security | tcp | ping | dns | ssl | push | docker
+    type: Mapped[str] = mapped_column(String(20))  # http | keyword | json | security | tcp | ping | dns | ssl | push | docker | image | file
     target: Mapped[str] = mapped_column(String(500), default="")
     port: Mapped[int | None]
     keyword: Mapped[str | None] = mapped_column(String(200))
@@ -37,6 +37,14 @@ class Monitor(Base):
     down_after: Mapped[int | None]  # failed checks in a row before DOWN; empty = General default
     probe_id: Mapped[int | None] = mapped_column(index=True)  # private location; empty = this server
     min_grade: Mapped[str] = mapped_column(String(1), default="B")  # security monitors
+    # Watchers (image, file): registry sign-in, the server a file is on, last value and the value the user saw
+    watch_user: Mapped[str | None] = mapped_column(String(200))
+    watch_secret: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
+    machine_id: Mapped[int | None]
+    notify_changes: Mapped[bool] = mapped_column(default=True)
+    watch_value: Mapped[str | None] = mapped_column(String(300))
+    watch_seen: Mapped[str | None] = mapped_column(String(300))
+    watch_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     active: Mapped[bool] = mapped_column(default=True)
     status: Mapped[str] = mapped_column(String(12), default="pending")

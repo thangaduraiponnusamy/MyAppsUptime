@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-MonitorType = Literal["http", "keyword", "json", "security", "tcp", "ping", "dns", "ssl", "push", "docker"]
+MonitorType = Literal["http", "keyword", "json", "security", "tcp", "ping", "dns", "ssl", "push", "docker", "image", "file"]
 Grade = Literal["A", "B", "C", "D"]
 Timings = dict[str, float]
 ChannelType = Literal["webhook", "slack", "teams", "telegram", "discord", "googlechat", "ntfy", "email", "push"]
@@ -30,6 +30,8 @@ Utc = Annotated[datetime, AfterValidator(lambda d: d.replace(tzinfo=timezone.utc
 
 HOST_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9.\-:]*$"
 CONTAINER_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+IMAGE_PATTERN = r"^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_])?(:\d{1,5})?(/[A-Za-z0-9._-]+)*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?$"
+WATCH_TYPES = ("image", "file")
 
 
 def _require_http_url(value: str) -> str:
@@ -70,6 +72,9 @@ class MonitorBase(BaseModel):
     min_grade: Grade = "B"
     tags: list[str] = Field(default_factory=list, max_length=20)
     badge_enabled: bool | None = None  # empty = leave as it is
+    watch_user: str | None = Field(default=None, max_length=200)
+    machine_id: int | None = None
+    notify_changes: bool = True
 
     @model_validator(mode="after")
     def check_type_fields(self):
@@ -81,8 +86,17 @@ class MonitorBase(BaseModel):
             _require_host(urlparse(self.target).hostname or self.target)
         elif self.type == "docker" and not re.fullmatch(CONTAINER_PATTERN, self.target):
             raise ValueError("target must be a container name or ID")
-        if self.type == "push" and self.probe_id is not None:
-            raise ValueError("push monitors cannot run from a private location")
+        elif self.type == "image" and (not re.fullmatch(IMAGE_PATTERN, self.target) or ".." in self.target):
+            raise ValueError("target must be an image, e.g. nginx:1.27.0 or ghcr.io/org/app")
+        elif self.type == "file" and (not self.target.strip() or any(c in self.target for c in "\r\n\0")):
+            raise ValueError("target must be the path of a file or folder")
+        if self.type == "image" and self.keyword:
+            try:
+                re.compile(self.keyword)
+            except re.error:
+                raise ValueError("tag filter is not a valid regular expression") from None
+        if self.type in ("push", *WATCH_TYPES) and self.probe_id is not None:
+            raise ValueError(f"{self.type} monitors cannot run from a private location")
         if self.type == "keyword" and not self.keyword:
             raise ValueError("keyword is required for keyword monitors")
         if self.type == "json" and not self.json_path:
@@ -93,7 +107,7 @@ class MonitorBase(BaseModel):
 
 
 class MonitorCreate(MonitorBase):
-    pass
+    watch_password: str | None = Field(default=None, max_length=4000)  # empty = keep the saved one
 
 
 class MonitorOut(MonitorBase):
@@ -121,6 +135,11 @@ class MonitorOut(MonitorBase):
     badge_enabled: bool = False
     badge_token: str | None = None
     snoozed_until: Utc | None = None
+    watch_value: str | None = None
+    watch_seen: str | None = None
+    watch_changed_at: Utc | None = None
+    watch_secret_set: bool = False
+    watch_behind: bool = False
 
 
 class SnoozeIn(BaseModel):

@@ -1,5 +1,5 @@
 export type MonitorStatus = 'up' | 'down' | 'degraded' | 'maintenance' | 'paused' | 'pending';
-export type MonitorType = 'http' | 'keyword' | 'json' | 'security' | 'tcp' | 'ping' | 'dns' | 'ssl' | 'push' | 'docker';
+export type MonitorType = 'http' | 'keyword' | 'json' | 'security' | 'tcp' | 'ping' | 'dns' | 'ssl' | 'push' | 'docker' | 'image' | 'file';
 export type ChannelType = 'webhook' | 'slack' | 'teams' | 'telegram' | 'discord' | 'googlechat' | 'ntfy' | 'email';
 
 export const MONITOR_TYPES: { value: MonitorType; label: string }[] = [
@@ -13,7 +13,10 @@ export const MONITOR_TYPES: { value: MonitorType; label: string }[] = [
   { value: 'ssl', label: 'SSL Certificate' },
   { value: 'push', label: 'Push / Cron heartbeat' },
   { value: 'docker', label: 'Docker container' },
+  { value: 'image', label: 'Container image - new version' },
+  { value: 'file', label: 'File on a server - changed' },
 ];
+export const WATCH_TYPES: MonitorType[] = ['image', 'file'];
 
 export interface MonitorInput {
   name: string;
@@ -40,6 +43,10 @@ export interface MonitorInput {
   min_grade: 'A' | 'B' | 'C' | 'D';
   tags: string[];
   badge_enabled?: boolean | null;
+  watch_user?: string | null;
+  watch_password?: string | null; // empty keeps the saved one
+  machine_id?: number | null;
+  notify_changes?: boolean;
 }
 export interface Timings {
   dns?: number;
@@ -78,6 +85,11 @@ export interface Monitor extends MonitorInput {
   recent_latency: (number | null)[];
   last_timings: Timings | null;
   security_findings: SecurityFindings | null;
+  watch_value?: string | null;
+  watch_seen?: string | null;
+  watch_changed_at?: string | null;
+  watch_secret_set?: boolean;
+  watch_behind?: boolean;
 }
 
 export interface Probe {

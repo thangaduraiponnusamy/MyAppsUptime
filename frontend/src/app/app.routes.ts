@@ -25,6 +25,7 @@ import { LocationSettingsComponent } from './pages/settings/locations.component'
 import { NoticeSettingsComponent } from './pages/settings/notices.component';
 import { FeatureSettingsComponent } from './pages/settings/features.component';
 import { VmsComponent } from './pages/vms.component';
+import { UpdatesComponent } from './pages/updates.component';
 
 export const routes: Routes = [
   { path: 'status/:slug', component: PublicStatusComponent },
@@ -42,6 +43,7 @@ export const routes: Routes = [
       { path: 'monitors/:id', component: MonitorDetailComponent, canActivate: [tenantGuard], title: 'Monitor - MyAppsUptime' },
       { path: 'monitors/:id/edit', component: MonitorFormComponent, canActivate: [editGuard], title: 'Edit monitor - MyAppsUptime' },
       { path: 'incidents', component: IncidentsComponent, canActivate: [tenantGuard], title: 'Incidents - MyAppsUptime' },
+      { path: 'updates', component: UpdatesComponent, canActivate: [tenantGuard], title: 'Updates - MyAppsUptime' },
       { path: 'maintenance', component: MaintenanceComponent, canActivate: [featureGuard('maintenance')], title: 'Maintenance - MyAppsUptime' },
       { path: 'notifications', redirectTo: 'settings/notifications' },
       { path: 'status-pages', component: StatusPagesComponent, canActivate: [featureGuard('status_pages')], title: 'Status pages - MyAppsUptime' },

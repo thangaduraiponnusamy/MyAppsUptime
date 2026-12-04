@@ -27,6 +27,7 @@ export class ApiService {
   deleteMonitor(id: number) { return this.http.delete<void>(`${this.base}/monitors/${id}`); }
   pause(id: number) { return this.http.post<Monitor>(`${this.base}/monitors/${id}/pause`, {}); }
   resume(id: number) { return this.http.post<Monitor>(`${this.base}/monitors/${id}/resume`, {}); }
+  markSeen(id: number) { return this.http.post<Monitor>(`${this.base}/monitors/${id}/seen`, {}); }
   checkNow(id: number) { return this.http.post<{ queued: boolean }>(`${this.base}/monitors/${id}/check`, {}); }
   snooze(id: number, minutes: number) { return this.http.post<Monitor>(`${this.base}/monitors/${id}/snooze`, { minutes }); }
   heartbeats(id: number, range: Range) {

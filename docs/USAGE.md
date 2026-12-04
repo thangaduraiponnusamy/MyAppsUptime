@@ -98,6 +98,18 @@ Click **+ New monitor** and pick a check type.
 | SSL Certificate | `example.com` | Days until expiry |
 | Push / Cron | (none) | Your job calls a URL. No call in time = DOWN |
 | Docker container | `nginx` (container name or ID) | Running = UP, unhealthy = DEGRADED, stopped = DOWN. Needs the Docker socket (see [0. Docker container monitors](#0-install-without-building)) |
+| Container image - new version | `nginx:1.27.0`, `ghcr.io/org/app` | Alerts when a newer version tag is out (or `latest` changes). Private registry: add user and password |
+| File on a server - changed | Server + `/etc/nginx/nginx.conf` | Alerts when size or change time differs. Server from **Automation** |
+
+Image and file watchers are listed on the **Updates** page. **Mark as seen** clears the "Changed" state.
+Uncheck "Alert me when it changes" to only see changes on that page. Default interval: 1 hour.
+
+| Image tag | What you see |
+|---|---|
+| `nginx:1.27.0` | Newest version with the same shape (`1.27.1`, `1.28.0`). `1.27.0-alpine` only looks at `-alpine` tags |
+| `nginx` (no tag) | Newest plain version tag |
+| `nginx:latest`, `nginx:stable` | When that image itself changes (new digest) |
+| "Only tags matching" | Your own pattern, for example `1\.\d+\.\d+-alpine` |
 
 Main options:
 
