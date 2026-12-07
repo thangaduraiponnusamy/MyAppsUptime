@@ -272,7 +272,7 @@ def _check_target(body: MonitorCreate) -> None:
     except Blocked as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             f"Blocked by SSRF guard: {exc}. Run this monitor from a private location, "
-                            "or allow private targets in Settings > General > Server.") from None
+                            "or ask the super admin to allow it in Settings > Security > Monitor targets.") from None
     except (OSError, UnicodeError):
         pass  # does not resolve now; the check itself reports it
 
