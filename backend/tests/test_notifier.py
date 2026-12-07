@@ -65,7 +65,7 @@ def test_email(alert):
     raw = notifier.build_email(alert, "from@x.com", ["to@x.com"]).as_string()
     assert "cid:mau-logo" in raw and "16:38:56" in raw
     html = notifier.build_email(alert, "from@x.com", ["to@x.com"]).get_body(("html",)).get_content()
-    assert "<!--[if mso]>" in html and html.count('width="16"') == 2 * len(alert.buttons())
+    assert html.count("mso-padding-alt:9px 16px") == len(alert.buttons()) and "<!--[if" not in html
 
 
 def test_warning_alert_headline():
