@@ -26,7 +26,7 @@ const IMAGE = 'ghcr.io/thangaduraiponnusamy/myappsuptime-probe:latest';
         <button class="btn sm" (click)="load()">Refresh</button>
       </div>
       <form class="row s-box" (ngSubmit)="add()">
-        <input name="name" [(ngModel)]="name" placeholder="home-chennai" maxlength="60" />
+        <input name="name" [(ngModel)]="name" placeholder="Chennai-Office" maxlength="60" />
         <button class="btn primary sm" [disabled]="!name.trim()">Add location</button>
       </form>
       @if (error()) { <p class="error">{{ error() }}</p> }
