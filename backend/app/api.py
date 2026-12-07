@@ -71,6 +71,8 @@ def _recent(db: Session, monitor_id: int, limit: int) -> list[tuple[str, float |
 
 
 STATE_GROUPS = ({"up", "degraded"}, {"down"}, {"maintenance"})
+# (tenant, monitor id) -> (state group, since, newest heartbeat seen); saves scanning long histories on every poll
+_SINCE: dict[tuple[str, int], tuple[set[str], datetime | None, datetime]] = {}
 
 
 def _status_since(db: Session, m: Monitor) -> datetime | None:
@@ -78,12 +80,25 @@ def _status_since(db: Session, m: Monitor) -> datetime | None:
     group = next((g for g in STATE_GROUPS if m.status in g), None)
     if not m.active or group is None:
         return None
-    changed = db.scalar(select(func.max(Heartbeat.created_at)).where(
-        Heartbeat.monitor_id == m.id, Heartbeat.status.not_in(group)))
-    query = select(func.min(Heartbeat.created_at)).where(Heartbeat.monitor_id == m.id)
-    if changed is not None:
-        query = query.where(Heartbeat.created_at > changed)
-    return aware(db.scalar(query))
+    key = (tenancy.tenant_of(db), m.id)
+    latest = db.scalar(select(Heartbeat.created_at).where(Heartbeat.monitor_id == m.id)
+                       .order_by(Heartbeat.created_at.desc()).limit(1))
+    if latest is None:
+        _SINCE.pop(key, None)
+        return None
+    hit = _SINCE.get(key)
+    if hit and hit[0] is group and db.scalar(select(Heartbeat.id).where(
+            Heartbeat.monitor_id == m.id, Heartbeat.created_at > hit[2], Heartbeat.status.not_in(group)).limit(1)) is None:
+        since = hit[1]
+    else:
+        changed = db.scalar(select(Heartbeat.created_at).where(
+            Heartbeat.monitor_id == m.id, Heartbeat.status.not_in(group)).order_by(Heartbeat.created_at.desc()).limit(1))
+        query = select(Heartbeat.created_at).where(Heartbeat.monitor_id == m.id)
+        if changed is not None:
+            query = query.where(Heartbeat.created_at > changed)
+        since = db.scalar(query.order_by(Heartbeat.created_at).limit(1))
+    _SINCE[key] = (group, since, latest)
+    return aware(since)
 
 
 def _monitor_out(db: Session, m: Monitor, uptime: float | None) -> MonitorOut:

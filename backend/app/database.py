@@ -142,6 +142,8 @@ MIGRATIONS: list[tuple[int, str, list[str]]] = [
      ["UPDATE users SET role = 'reader' WHERE role = 'member'"]),
     (7, "unique id for every user across tenants",
      ["CREATE UNIQUE INDEX IF NOT EXISTS ix_users_uid ON users (uid)"]),
+    (8, "index heartbeats per monitor by time",
+     ["CREATE INDEX IF NOT EXISTS ix_heartbeats_monitor_created ON heartbeats (monitor_id, created_at, status)"]),
 ]
 
 

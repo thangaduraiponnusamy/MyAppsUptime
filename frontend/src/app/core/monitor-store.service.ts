@@ -1,6 +1,6 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { EMPTY, catchError, forkJoin, switchMap, timer } from 'rxjs';
+import { EMPTY, catchError, exhaustMap, forkJoin, switchMap, timer } from 'rxjs';
 import { ApiService } from './api.service';
 import { AuthService } from './auth.service';
 import { Monitor, Project, Summary } from './models';
@@ -56,7 +56,8 @@ export class MonitorStore {
     toObservable(this.pollMs)
       .pipe(
         switchMap((ms) => (ms ? timer(0, ms) : EMPTY)),
-        switchMap(() => this.load().pipe(catchError(() => EMPTY))),
+        // exhaustMap: a slow load is not cancelled by the next tick
+        exhaustMap(() => this.load().pipe(catchError(() => EMPTY))),
         takeUntilDestroyed(),
       )
       .subscribe((r) => this.apply(r));

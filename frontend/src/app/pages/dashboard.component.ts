@@ -2,7 +2,7 @@ import { DatePipe, DecimalPipe, NgTemplateOutlet, formatDate } from '@angular/co
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { EMPTY, catchError, combineLatest, concatMap, from, switchMap, timer, toArray } from 'rxjs';
+import { EMPTY, catchError, concatMap, exhaustMap, from, switchMap, timer, toArray } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
 import { ConfirmService } from '../core/confirm.service';
@@ -614,9 +614,9 @@ export class DashboardComponent {
       }
     });
     const tick = toObservable(this.auth.refreshMs).pipe(switchMap((ms) => timer(0, ms)));
-    combineLatest([toObservable(this.rangeParams), tick])
+    toObservable(this.rangeParams)
       .pipe(
-        switchMap(([range]) => this.api.dashboard(range).pipe(catchError(() => EMPTY))),
+        switchMap((range) => tick.pipe(exhaustMap(() => this.api.dashboard(range).pipe(catchError(() => EMPTY))))),
         takeUntilDestroyed(),
       )
       .subscribe((d) => this.data.set(d));
