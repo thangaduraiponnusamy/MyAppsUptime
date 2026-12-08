@@ -105,8 +105,8 @@ const ORDER: Record<string, number> = { down: 0, blocked: 1, degraded: 2, mainte
                 <text y="43" text-anchor="middle" class="meta plain">{{ n.g.meta }}</text>
               } @else {
                 <g [attr.transform]="n.rot ? 'rotate(' + n.rot + ')' : null" [attr.text-anchor]="n.flip ? 'end' : null">
-                  <text [attr.x]="n.flip ? -18 : 18" y="-2" class="name">{{ label(n.g.name, GROUP_CHARS) }}</text>
-                  <text [attr.x]="n.flip ? -18 : 18" y="12" class="meta plain">{{ n.g.meta }}</text>
+                  <text [attr.x]="n.flip ? -18 : 18" [attr.y]="n.rot || n.flip ? -2 : -20" class="name">{{ label(n.g.name, GROUP_CHARS) }}</text>
+                  <text [attr.x]="n.flip ? -18 : 18" [attr.y]="n.rot || n.flip ? 12 : -6" class="meta plain">{{ n.g.meta }}</text>
                 </g>
               }
             } @else if (n.m) {
@@ -310,15 +310,15 @@ export class StatusMapComponent {
       const at: number[] = [];
       for (let d = 0; d < need.length; d++) {
         at[d] = shift;
-        shift += Math.max(0, (need[d] ?? 0) + 24 - COL);
+        shift += Math.max(0, (need[d] ?? 0) + 60 - COL);
       }
       for (const n of nodes) {
         n.x += at[n.depth] ?? 0;
         if (n.bus !== undefined) n.bus += at[n.depth] ?? 0;
       }
     }
-    // Links leave a node after its name, so they don't run under the text (the root's name sits below it)
-    const out = (n: MapNode) => (n.depth > 0 && !n.flip ? n.x + (textW.get(n) ?? 0) : n.x);
+    // Project names sit above a straight run of the link; the link bends only after the name ends
+    const out = (n: MapNode) => (n.g && !n.flip && !n.rot ? n.x + (textW.get(n) ?? 0) : n.x);
     const pt = (x: number, y: number) => (vert ? `${PAD + (y - PAD) * SX + LABEL / 2} ${PAD + 24 + (x - X0) * SY}` : `${x} ${y}`);
     const linkCls = (k: MapNode) => (k.sum ? k.sum.cls : k.g ? k.g.cls : this.cls(k.m!));
     const worst = (ks: MapNode[]) => ks.map(linkCls).reduce((w, c) => ((ORDER[c] ?? 9) < (ORDER[w] ?? 9) ? c : w));
@@ -333,7 +333,7 @@ export class StatusMapComponent {
       }
       const sx = out(n);
       const mx = (sx + k.x) / 2;
-      links.push({ d: `M${pt(sx, n.y)}C${pt(mx, n.y)},${pt(mx, k.y)},${pt(k.x, k.y)}`, cls: linkCls(k) });
+      links.push({ d: `M${pt(n.x, n.y)}L${pt(sx, n.y)}C${pt(mx, n.y)},${pt(mx, k.y)},${pt(k.x, k.y)}`, cls: linkCls(k) });
     }
     // Columns hang off one line above them: parent -> header line -> one trunk per column -> short stub per service
     for (const { n, ks } of buses.values()) {
@@ -341,7 +341,7 @@ export class StatusMapComponent {
       const trunks = [...new Set(ks.map((k) => k.bus!))];
       const sx = out(n);
       const mx = (sx + trunks[0]) / 2;
-      links.push({ d: `M${pt(sx, n.y)}C${pt(mx, n.y)},${pt(mx, head)},${pt(trunks[0], head)}L${pt(trunks[trunks.length - 1], head)}`, cls: worst(ks) });
+      links.push({ d: `M${pt(n.x, n.y)}L${pt(sx, n.y)}C${pt(mx, n.y)},${pt(mx, head)},${pt(trunks[0], head)}L${pt(trunks[trunks.length - 1], head)}`, cls: worst(ks) });
       for (const t of trunks) {
         const col = ks.filter((k) => k.bus === t);
         links.push({ d: `M${pt(t, head)}L${pt(t, col[col.length - 1].y)}`, cls: worst(col) });
