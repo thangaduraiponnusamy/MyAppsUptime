@@ -6,6 +6,7 @@ import { AuthService } from '../../core/auth.service';
 import { ConfirmService } from '../../core/confirm.service';
 import { Probe } from '../../core/models';
 import { MonitorStore } from '../../core/monitor-store.service';
+import { copyText } from '../../shared/clipboard';
 import { IconComponent } from '../../shared/icon.component';
 import { short } from '../../shared/time';
 
@@ -36,7 +37,7 @@ const IMAGE = 'ghcr.io/thangaduraiponnusamy/myappsuptime-probe:latest';
           <p><b>Start the probe for "{{ p.name }}"</b> on a machine in that network. The token is shown only now.</p>
           <div class="code-box mono" style="white-space: pre-wrap">{{ dockerCmd(p) }}
             <span class="spacer"></span>
-            <button class="btn sm" (click)="copy(dockerCmd(p))"><app-icon name="copy" [size]="14" /></button>
+            <button class="btn sm" title="Copy" (click)="copy(dockerCmd(p))"><app-icon [name]="copied() === dockerCmd(p) ? 'check' : 'copy'" [size]="14" /></button>
           </div>
           <p class="muted small">Docker container monitors: add <span class="mono">-v /var/run/docker.sock:/var/run/docker.sock:ro --group-add $(stat -c %g /var/run/docker.sock)</span>.
             Without Docker: <span class="mono">pip install -r probe/requirements.txt</span>, then <span class="mono">SERVER_URL=... PROBE_TOKEN=... python -m probe</span> in the repository folder.</p>
@@ -50,8 +51,9 @@ const IMAGE = 'ghcr.io/thangaduraiponnusamy/myappsuptime-probe:latest';
           <p><b>A newer probe image is available</b> (version {{ serverVersion() }}). On each outdated machine run:</p>
           <div class="code-box mono" style="white-space: pre-wrap">{{ updateCmd }}
             <span class="spacer"></span>
-            <button class="btn sm" (click)="copy(updateCmd)"><app-icon name="copy" [size]="14" /></button>
+            <button class="btn sm" title="Copy" (click)="copy(updateCmd)"><app-icon [name]="copied() === updateCmd ? 'check' : 'copy'" [size]="14" /></button>
           </div>
+          @if (notice() && !created()) { <p class="muted small">{{ notice() }}</p> }
           <p class="muted small">Then start it again with the same docker run command and token. Lost the token? Use "New token".</p>
         </div>
       }
@@ -135,8 +137,14 @@ export class LocationSettingsComponent {
       `  -e SERVER_URL=${location.origin} -e PROBE_TOKEN=${p.token} \\\n  ${IMAGE}`;
   }
 
+  copied = signal('');
+
   copy(text: string): void {
-    navigator.clipboard.writeText(text).then(() => this.notice.set('Copied to clipboard.'));
+    copyText(text).then((ok) => {
+      this.copied.set(ok ? text : '');
+      this.notice.set(ok ? 'Copied to clipboard.' : 'Copy failed. Select the text and press Ctrl+C.');
+      if (ok) setTimeout(() => this.copied() === text && this.copied.set(''), 2000);
+    });
   }
 
   add(): void {

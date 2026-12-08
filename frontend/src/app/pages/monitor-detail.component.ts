@@ -10,6 +10,7 @@ import { ConfirmService } from '../core/confirm.service';
 import { Heartbeat, Incident, Monitor, Stats } from '../core/models';
 import { MonitorStore } from '../core/monitor-store.service';
 import { HeartbeatBarComponent } from '../shared/heartbeat-bar.component';
+import { copyText } from '../shared/clipboard';
 import { IconComponent } from '../shared/icon.component';
 import { LatencyChartComponent } from '../shared/latency-chart.component';
 import { TimingBarComponent } from '../shared/timing-bar.component';
@@ -202,7 +203,7 @@ const PAGE = 10;
               <div class="muted">Push URL (call from your cron job or script)</div>
               <div class="code-box mono">{{ pushUrl(m) }}
                 <span class="spacer"></span>
-                <button class="btn sm" (click)="copy(pushUrl(m))"><app-icon name="copy" [size]="14" /></button>
+                <button class="btn sm" title="Copy" (click)="copy(pushUrl(m))"><app-icon [name]="copied() === pushUrl(m) ? 'check' : 'copy'" [size]="14" /></button>
               </div>
             </div>
           }
@@ -219,8 +220,8 @@ const PAGE = 10;
                   <img [src]="origin + '/api/badge/' + m.badge_token + '/' + kind + '.svg'" [alt]="kind + ' badge'" />
                   <div class="code-box mono">{{ badgeMd(m, kind) }}
                     <span class="spacer"></span>
-                    <button class="btn sm" title="Copy Markdown" (click)="copy(badgeMd(m, kind))">MD</button>
-                    <button class="btn sm" title="Copy HTML" (click)="copy(badgeHtml(m, kind))">HTML</button>
+                    <button class="btn sm" title="Copy Markdown" (click)="copy(badgeMd(m, kind))">{{ copied() === badgeMd(m, kind) ? 'Copied' : 'MD' }}</button>
+                    <button class="btn sm" title="Copy HTML" (click)="copy(badgeHtml(m, kind))">{{ copied() === badgeHtml(m, kind) ? 'Copied' : 'HTML' }}</button>
                   </div>
                 </div>
               }
@@ -321,9 +322,15 @@ export class MonitorDetailComponent {
     return `${this.origin}/api/public/push/${m.push_token}?status=up&msg=OK&ping=`;
   }
 
+  copied = signal('');
+
   copy(text: string): void {
     this.noticeStatus.set('');
-    navigator.clipboard.writeText(text).then(() => this.notice.set('Copied to clipboard.'));
+    copyText(text).then((ok) => {
+      this.copied.set(ok ? text : '');
+      this.notice.set(ok ? 'Copied to clipboard.' : 'Copy failed. Select the text and press Ctrl+C.');
+      if (ok) setTimeout(() => this.copied() === text && this.copied.set(''), 2000);
+    });
   }
 
   readonly badgeKinds = ['status', 'uptime', 'latency'];

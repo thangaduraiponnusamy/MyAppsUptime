@@ -182,6 +182,29 @@ curl -fsS "http://<host>:8000/api/public/push/<token>?status=up&msg=OK"
 
 Report a failure with `status=down`. If no call arrives within the interval, the monitor goes DOWN.
 
+### Windows services (Azure DevOps agent, Docker)
+
+Alert when a Windows service such as the Azure DevOps agent (`vstsagent.*`) or Docker (`docker`) stops.
+
+1. Add a **Push / Cron heartbeat** monitor per machine, for example `BLR-BUILD-01 services`, interval **180** seconds. Save and copy the push URL.
+2. Copy [probe/windows/Watch-WindowsServices.ps1](../probe/windows/Watch-WindowsServices.ps1) to the machine.
+3. In PowerShell **as Administrator**:
+
+   ```powershell
+   .\Watch-WindowsServices.ps1 -PushUrl "https://<host>/api/public/push/<token>" -Install
+   ```
+
+| Result | Monitor |
+|---|---|
+| All services Running | UP, "BLR-BUILD-01 all 3 services running" |
+| A service stopped or not found | DOWN at once, "BLR-BUILD-01 not running: vstsagent.org.Pool.Agent1 (Stopped)" |
+| Machine off, network down or task stopped | DOWN after the interval (no push) |
+
+- The task runs every minute and at startup as SYSTEM.
+- Other services: add `-Services 'vstsagent.*','com.docker.service'` (Docker Desktop) or any service name; wildcards work.
+- Test once without installing: run it without `-Install`.
+- Remove: `.\Watch-WindowsServices.ps1 -Uninstall`.
+
 ## 5. Incidents
 
 - Opened on DOWN, closed automatically on recovery.
