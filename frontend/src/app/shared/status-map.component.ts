@@ -299,9 +299,11 @@ export class StatusMapComponent {
     const vert = this.top();
     // Each column is as wide as its longest name, so long project names are not cut or covered by the links
     const need: number[] = [];
+    const textW = new Map<MapNode, number>();
     if (!vert) {
       for (const n of nodes) {
         const text = n.g ? this.label(n.g.name, GROUP_CHARS) : n.m ? this.label(n.m.name) : n.sum ? n.sum.label : '';
+        textW.set(n, 24 + Math.max(text.length, n.g?.meta?.length ?? 0) * CHAR_W);
         need[n.depth] = Math.max(need[n.depth] ?? 0, 24 + text.length * CHAR_W);
       }
       let shift = 0;
@@ -315,6 +317,8 @@ export class StatusMapComponent {
         if (n.bus !== undefined) n.bus += at[n.depth] ?? 0;
       }
     }
+    // Links leave a node after its name, so they don't run under the text (the root's name sits below it)
+    const out = (n: MapNode) => (n.depth > 0 && !n.flip ? n.x + (textW.get(n) ?? 0) : n.x);
     const pt = (x: number, y: number) => (vert ? `${PAD + (y - PAD) * SX + LABEL / 2} ${PAD + 24 + (x - X0) * SY}` : `${x} ${y}`);
     const linkCls = (k: MapNode) => (k.sum ? k.sum.cls : k.g ? k.g.cls : this.cls(k.m!));
     const worst = (ks: MapNode[]) => ks.map(linkCls).reduce((w, c) => ((ORDER[c] ?? 9) < (ORDER[w] ?? 9) ? c : w));
@@ -327,15 +331,17 @@ export class StatusMapComponent {
         buses.set(n.key, b);
         continue;
       }
-      const mx = (n.x + k.x) / 2;
-      links.push({ d: `M${pt(n.x, n.y)}C${pt(mx, n.y)},${pt(mx, k.y)},${pt(k.x, k.y)}`, cls: linkCls(k) });
+      const sx = out(n);
+      const mx = (sx + k.x) / 2;
+      links.push({ d: `M${pt(sx, n.y)}C${pt(mx, n.y)},${pt(mx, k.y)},${pt(k.x, k.y)}`, cls: linkCls(k) });
     }
     // Columns hang off one line above them: parent -> header line -> one trunk per column -> short stub per service
     for (const { n, ks } of buses.values()) {
       const head = ks[0].y - ROW / 2;
       const trunks = [...new Set(ks.map((k) => k.bus!))];
-      const mx = (n.x + trunks[0]) / 2;
-      links.push({ d: `M${pt(n.x, n.y)}C${pt(mx, n.y)},${pt(mx, head)},${pt(trunks[0], head)}L${pt(trunks[trunks.length - 1], head)}`, cls: worst(ks) });
+      const sx = out(n);
+      const mx = (sx + trunks[0]) / 2;
+      links.push({ d: `M${pt(sx, n.y)}C${pt(mx, n.y)},${pt(mx, head)},${pt(trunks[0], head)}L${pt(trunks[trunks.length - 1], head)}`, cls: worst(ks) });
       for (const t of trunks) {
         const col = ks.filter((k) => k.bus === t);
         links.push({ d: `M${pt(t, head)}L${pt(t, col[col.length - 1].y)}`, cls: worst(col) });
