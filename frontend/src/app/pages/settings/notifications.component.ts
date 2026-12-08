@@ -28,6 +28,12 @@ const TG_PREFIX = 'https://api.telegram.org/bot';
 
 type PushState = 'unsupported' | 'blocked' | 'off' | 'on' | 'busy';
 
+function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(message)), ms)));
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 function b64ToBytes(value: string): Uint8Array {
   const raw = atob(value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (value.length % 4)) % 4));
   return Uint8Array.from(raw, (c) => c.charCodeAt(0));
@@ -142,9 +148,14 @@ const emptyChannel = (): Channel => ({
         @if (pushState() === 'off') { <button class="btn primary" (click)="enablePush()">Enable</button> }
         @if (pushState() === 'on') {
           <button class="btn" (click)="testPush()">Send test</button>
+          <button class="btn" (click)="localTest()">Local test</button>
           <button class="btn danger" (click)="disablePush()">Disable</button>
         }
       </div>
+      @if (pushState() === 'on') {
+        <small class="muted">Send test goes through the server. Local test only checks that this browser can show notifications.
+          If neither shows: Windows Settings > System > Notifications - turn on the browser and turn off Do not disturb.</small>
+      }
       @if (pushNotice()) { <p class="muted">{{ pushNotice() }}</p> }
     </section>
 
@@ -233,14 +244,20 @@ export class NotificationSettingsComponent {
   }
 
   async enablePush(): Promise<void> {
-    const reg = await this.registration();
-    if (!reg) return;
+    if (!(await this.registration())) return;
     this.pushState.set('busy');
     this.pushNotice.set('');
     try {
-      if ((await Notification.requestPermission()) !== 'granted') return void this.refreshPush();
+      const permission = await withTimeout(Notification.requestPermission(), 60000,
+        'No answer to the notification prompt. Allow notifications with the icon in the address bar, then try again.');
+      if (permission !== 'granted') return void this.refreshPush();
+      const reg = await withTimeout(navigator.serviceWorker.ready, 10000, 'The service worker is not active. Reload the page and try again.');
       const { public_key } = await firstValueFrom(this.api.pushKey());
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(public_key) });
+      const old = await reg.pushManager.getSubscription();
+      if (old) await old.unsubscribe();  // it may belong to an older server key
+      const sub = await withTimeout(
+        reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(public_key) }), 20000,
+        'The browser push service did not answer. In Brave turn on "Use Google services for push messaging"; company networks may block it.');
       await firstValueFrom(this.api.pushSubscribe(sub.toJSON()));
       this.pushNotice.set('Push is on for this device.');
     } catch (e: any) {
@@ -266,9 +283,16 @@ export class NotificationSettingsComponent {
   testPush(): void {
     this.pushNotice.set('Sending test...');
     this.api.pushTest().subscribe({
-      next: (r) => this.pushNotice.set(r.sent ? 'Test sent.' : `Not sent: ${r.errors.join(', ')}`),
+      next: (r) => this.pushNotice.set(r.sent ? 'Test sent. Nothing shown? Try Local test.' : `Not sent: ${r.errors.join(', ')}`),
       error: (e) => this.pushNotice.set(errorText(e)),
     });
+  }
+
+  async localTest(): Promise<void> {
+    const reg = await this.registration();
+    if (!reg) return;
+    await reg.showNotification('MyAppsUptime', { body: 'Local test: this browser can show notifications.', tag: 'local-test' });
+    this.pushNotice.set('Local test shown. If you see nothing, notifications are blocked in Windows or the browser.');
   }
 
   load(): void {

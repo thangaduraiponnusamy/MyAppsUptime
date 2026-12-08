@@ -90,6 +90,34 @@ def test_every_redirect_hop_is_checked():
         server.shutdown()
 
 
+def test_dns_rebinding_is_blocked(monkeypatch):
+    """First answer is public (passes the guard), the next is local: the connection must still be blocked."""
+    answers = iter(["203.0.113.5", "127.0.0.1", "127.0.0.1", "127.0.0.1"])
+    real = checks.socket.getaddrinfo
+
+    def rebinding(host, port, *args, **kwargs):
+        if host != "rebind.test":
+            return real(host, port, *args, **kwargs)
+        return [(2, 1, 6, "", (next(answers), port or 0))]
+
+    monkeypatch.setattr(checks.socket, "getaddrinfo", rebinding)
+    r = asyncio.run(checks.run_check(monitor(target="http://rebind.test:9/"), STRICT))
+    assert r.status == "down" and "Blocked by SSRF guard" in r.message
+
+
+def test_tcp_connects_to_checked_address(monkeypatch):
+    used = []
+
+    async def fake_tcp(m, address=None):
+        used.append(address)
+        return checks.CheckResult("up", 1, "ok")
+
+    monkeypatch.setitem(checks.CHECKS, "tcp", fake_tcp)
+    monkeypatch.setattr(checks.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("203.0.113.7", 443))])
+    asyncio.run(checks.run_check(monitor(type="tcp", target="example.test", port=443, latency_threshold_ms=None), STRICT))
+    assert used == ["203.0.113.7"]
+
+
 # ---------- login protection and sessions ----------
 
 def test_lockout_after_failed_logins(client, su):

@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 import dns.asyncresolver
+import httpcore
 import httpx
 
 # No database imports: the probe reuses this file
@@ -70,13 +71,18 @@ def blocked_reason(address: str, policy: TargetPolicy) -> str | None:
     return None
 
 
-def guard_host(host: str, port: int | None, policy: TargetPolicy) -> None:
-    """Raise Blocked when the host resolves to a forbidden address (OSError when it does not resolve)."""
+def guard_host(host: str, port: int | None, policy: TargetPolicy) -> str:
+    """Checked address to connect to. Raise Blocked when the host resolves to a forbidden address
+    (OSError when it does not resolve)."""
     host = host.strip("[]")
-    for info in socket.getaddrinfo(host, port or 0, 0, socket.SOCK_STREAM):
+    infos = socket.getaddrinfo(host, port or 0, 0, socket.SOCK_STREAM)
+    for info in infos:
         reason = blocked_reason(info[4][0], policy)
         if reason:
             raise Blocked(reason)
+    if not infos:
+        raise OSError(f"{host} does not resolve")
+    return infos[0][4][0]
 
 
 def target_host(m: Monitor) -> tuple[str, int | None] | None:
@@ -94,9 +100,39 @@ def target_host(m: Monitor) -> tuple[str, int | None] | None:
     return None
 
 
-async def _guard(host: str | None, port: int | None, policy: TargetPolicy | None) -> None:
+async def _guard(host: str | None, port: int | None, policy: TargetPolicy | None) -> str | None:
+    """Checked address to connect to (None without a policy: connect by name)."""
     if policy is not None and host:
-        await asyncio.to_thread(guard_host, host, port, policy)
+        return await asyncio.to_thread(guard_host, host, port, policy)
+    return None
+
+
+class _PinnedBackend(httpcore.AsyncNetworkBackend):
+    """Connects to the address the SSRF guard checked, so a second DNS answer (rebinding) cannot change it.
+    TLS still uses the host name for SNI and the certificate check."""
+
+    def __init__(self, policy: TargetPolicy):
+        self.policy = policy
+        self.inner = httpcore.AnyIOBackend()
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        address = await asyncio.to_thread(guard_host, host, port, self.policy)
+        return await self.inner.connect_tcp(address, port, timeout, local_address, socket_options)
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        raise Blocked("unix sockets are not allowed")
+
+    async def sleep(self, seconds: float) -> None:
+        await self.inner.sleep(seconds)
+
+
+def http_client(policy: TargetPolicy | None, verify: Any = True, **kwargs) -> httpx.AsyncClient:
+    """AsyncClient whose connections go only to addresses allowed by the policy."""
+    if policy is None:
+        return httpx.AsyncClient(verify=verify, **kwargs)
+    transport = httpx.AsyncHTTPTransport(verify=verify)
+    transport._pool._network_backend = _PinnedBackend(policy)  # httpx has no public option for this
+    return httpx.AsyncClient(transport=transport, **kwargs)
 
 
 def status_matches(code: int, spec: str) -> bool:
@@ -196,7 +232,7 @@ def _tls_info(resp: httpx.Response) -> tuple[dict | None, datetime | None]:
 
 async def _fetch(m: Monitor, policy: TargetPolicy | None, timer: Timer, verify: Any = True):
     """Final response and its TLS details. With a policy every redirect hop is checked before it is followed."""
-    async with httpx.AsyncClient(timeout=m.timeout_sec, follow_redirects=policy is None, verify=verify) as client:
+    async with http_client(policy, verify, timeout=m.timeout_sec, follow_redirects=policy is None) as client:
         request = client.build_request(m.method, m.target)
         timer.dns = await _lookup(request.url.host, request.url.port, policy)
         for hop in range(MAX_REDIRECTS + 1):
@@ -312,20 +348,21 @@ async def check_security(m: Monitor, policy: TargetPolicy | None = None, timer: 
     return CheckResult(status, _elapsed_ms(timer.start), message[:300], expires, findings=report)
 
 
-async def check_tcp(m: Monitor) -> CheckResult:
+async def check_tcp(m: Monitor, address: str | None = None) -> CheckResult:
     start = time.perf_counter()
-    _, writer = await asyncio.wait_for(asyncio.open_connection(m.target, m.port), m.timeout_sec)
+    _, writer = await asyncio.wait_for(asyncio.open_connection(address or m.target, m.port), m.timeout_sec)
     latency = _elapsed_ms(start)
     writer.close()
     await writer.wait_closed()
     return CheckResult("up", latency, f"Port {m.port} open")
 
 
-async def check_ping(m: Monitor) -> CheckResult:
+async def check_ping(m: Monitor, address: str | None = None) -> CheckResult:
+    target = address or m.target
     if sys.platform == "win32":
-        args = ["ping", "-n", "1", "-w", str(m.timeout_sec * 1000), m.target]
+        args = ["ping", "-n", "1", "-w", str(m.timeout_sec * 1000), target]
     else:
-        args = ["ping", "-c", "1", "-W", str(m.timeout_sec), m.target]
+        args = ["ping", "-c", "1", "-W", str(m.timeout_sec), target]
     start = time.perf_counter()
     proc = await asyncio.create_subprocess_exec(
         *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
@@ -349,18 +386,21 @@ async def check_dns(m: Monitor) -> CheckResult:
     return CheckResult("up", _elapsed_ms(start), ", ".join(r.to_text() for r in answer)[:300])
 
 
-async def check_ssl(m: Monitor) -> CheckResult:
+async def check_ssl(m: Monitor, address: str | None = None) -> CheckResult:
     host = urlparse(m.target).hostname or m.target
     port = m.port or 443
     start = time.perf_counter()
     _, writer = await asyncio.wait_for(
-        asyncio.open_connection(host, port, ssl=ssl.create_default_context(), server_hostname=host),
+        asyncio.open_connection(address or host, port, ssl=ssl.create_default_context(), server_hostname=host),
         m.timeout_sec,
     )
     latency = _elapsed_ms(start)
     cert = writer.get_extra_info("peercert")
     writer.close()
-    await writer.wait_closed()
+    try:
+        await writer.wait_closed()
+    except (ssl.SSLError, OSError):
+        pass  # some servers (github.com) send data after close_notify; the certificate is already read
 
     expires = datetime.fromtimestamp(ssl.cert_time_to_seconds(cert["notAfter"]), tz=timezone.utc)
     days_left = (expires - datetime.now(timezone.utc)).days
@@ -529,7 +569,7 @@ async def check_image(m: Monitor, policy: TargetPolicy | None = None) -> CheckRe
     start = time.perf_counter()
     registry, repo, tag = image_ref(m.target)
     pattern = tag_pattern(m)
-    async with httpx.AsyncClient(timeout=m.timeout_sec, follow_redirects=False) as client:
+    async with http_client(policy, timeout=m.timeout_sec, follow_redirects=False) as client:
         reg = _Registry(client, registry, repo, getattr(m, "watch_user", None) or "",
                         getattr(m, "watch_secret", None) or "", policy)
         if tag and pattern is None:
@@ -563,6 +603,7 @@ CHECKS = {
     "push": check_push,
     "docker": check_docker,
 }
+PINNED_TYPES = ("tcp", "ping", "ssl")  # take the address checked by the SSRF guard
 
 
 async def run_check(m: Monitor, policy: TargetPolicy | None = None) -> CheckResult:
@@ -577,8 +618,11 @@ async def run_check(m: Monitor, policy: TargetPolicy | None = None) -> CheckResu
                 await _guard(*(target_host(m) or (None, None)), policy)
                 result = await check_image(m, policy)
             else:
-                await _guard(*(target_host(m) or (None, None)), policy)
-                result = await CHECKS[m.type](m)
+                address = await _guard(*(target_host(m) or (None, None)), policy)
+                if m.type in PINNED_TYPES:
+                    result = await CHECKS[m.type](m, address)
+                else:
+                    result = await CHECKS[m.type](m)
         except Blocked as exc:
             result = CheckResult("down", None, f"Blocked by SSRF guard: {exc}")
             break

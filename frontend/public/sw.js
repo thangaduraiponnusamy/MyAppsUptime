@@ -45,6 +45,7 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(data.title || 'MyAppsUptime', {
       body: data.body || '',
       tag: data.tag || undefined,
+      renotify: !!data.tag,  // with the same tag Chrome otherwise replaces the old one silently
       icon: '/icon-192.png',
       badge: '/icon-192.png',
       data: { url: data.url || '/' },

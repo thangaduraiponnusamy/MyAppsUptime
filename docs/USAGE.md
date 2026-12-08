@@ -306,12 +306,13 @@ When the app address is set, DOWN alerts get two more buttons:
 
 1. Open the app in Chrome, Edge or Firefox and choose "Install app" (optional).
 2. Settings > Notifications > **Push on this device** > Enable.
-3. Press **Send test**.
+3. Press **Send test**. Nothing shows? Press **Local test**. If that also shows nothing, turn on the browser in
+   Windows Settings > System > Notifications and turn off Do not disturb.
 
 | Setting (env) | Default |
 |---|---|
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Created once in `/data/vapid.json` - back it up |
-| `VAPID_SUBJECT` | `mailto:admin@localhost` |
+| `VAPID_SUBJECT` | The https App URL (Settings > General); Apple rejects `mailto:...@localhost` |
 
 - Push needs HTTPS (or `localhost`).
 - You get alerts only for monitors you can see. Snooze and maintenance apply.

@@ -108,3 +108,11 @@ def test_private_endpoints_are_not_called(monkeypatch):
     monkeypatch.setattr(push, "webpush", lambda **k: called.append(k))
     sub = PushSubscription(endpoint="https://127.0.0.1/x", keys="{}")
     assert push._send_one(sub, {}) == 0 and called == []
+
+
+def test_vapid_subject(monkeypatch):
+    monkeypatch.delenv("VAPID_SUBJECT", raising=False)
+    assert push.vapid_subject("https://up.example.com") == "https://up.example.com"
+    assert push.vapid_subject("http://up.example.com") == "mailto:admin@localhost"
+    monkeypatch.setenv("VAPID_SUBJECT", "mailto:ops@example.com")
+    assert push.vapid_subject("https://up.example.com") == "mailto:ops@example.com"

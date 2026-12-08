@@ -13,9 +13,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pywebpush import WebPushException, webpush
 from sqlalchemy import delete, select
 
-from . import audit, tenancy
+from . import audit, notifier, tenancy
 from .auth import Principal, require_user
 from .checks import Blocked, TargetPolicy, guard_host
+from .config import get_setting
 from .crypto import data_dir
 from .models import Monitor, Project, PushSubscription, User
 from .schemas import PushSubscribeIn
@@ -41,7 +42,6 @@ def vapid_keys() -> dict:
     """VAPID_PRIVATE_KEY / VAPID_PUBLIC_KEY, else vapid.json in the data folder (created once)."""
     global _keys
     if _keys is None:
-        subject = os.getenv("VAPID_SUBJECT") or "mailto:admin@localhost"
         if os.getenv("VAPID_PRIVATE_KEY") and os.getenv("VAPID_PUBLIC_KEY"):
             _keys = {"private_key": os.environ["VAPID_PRIVATE_KEY"], "public_key": os.environ["VAPID_PUBLIC_KEY"]}
         else:
@@ -56,8 +56,14 @@ def vapid_keys() -> dict:
                 except FileExistsError:
                     pass
             _keys = json.loads(path.read_text())
-        _keys = {**_keys, "subject": subject}
     return _keys
+
+
+def vapid_subject(app_url: str = "") -> str:
+    """VAPID_SUBJECT, else the https app address. Apple rejects mailto:...@localhost."""
+    if os.getenv("VAPID_SUBJECT"):
+        return os.environ["VAPID_SUBJECT"]
+    return app_url if app_url.startswith("https://") else "mailto:admin@localhost"
 
 
 def endpoint_hash(endpoint: str) -> str:
@@ -70,16 +76,20 @@ def check_endpoint(endpoint: str) -> None:
     guard_host(host, 443, TargetPolicy())
 
 
-def _send_one(sub: PushSubscription, payload: dict) -> int | None:
+def _send_one(sub: PushSubscription, payload: dict, subject: str = "") -> int | None:
     """Send one message. Returns the HTTP status of a failed send, None when it worked."""
     keys = vapid_keys()
     try:
         check_endpoint(sub.endpoint)
         webpush(subscription_info={"endpoint": sub.endpoint, "keys": json.loads(sub.keys or "{}")},
                 data=json.dumps(payload), vapid_private_key=keys["private_key"],
-                vapid_claims={"sub": keys["subject"]}, ttl=3600, timeout=10)
+                vapid_claims={"sub": subject or vapid_subject()}, ttl=3600, timeout=10,
+                headers={"Urgency": "high"})
     except WebPushException as exc:
-        return exc.response.status_code if exc.response is not None else 0
+        code = exc.response.status_code if exc.response is not None else 0
+        log.warning("Push to %s failed: HTTP %s %s", urlsplit(sub.endpoint).hostname, code,
+                    (getattr(exc.response, "text", "") or "")[:200])
+        return code
     except (Blocked, OSError, ValueError) as exc:
         log.info("Push to %s skipped: %s", urlsplit(sub.endpoint).hostname, type(exc).__name__)
         return 0
@@ -96,9 +106,10 @@ async def send_to(tenant: str, user_ids: set[int] | None, payload: dict,
             query = query.where(PushSubscription.user_id.in_(user_ids))
         subs = db.scalars(query).all()
         names = dict(db.execute(select(User.id, User.username)).all())
+        subject = vapid_subject(notifier.server_url(get_setting(db, "general")))
     count, errors, gone = 0, [], []
     for sub in subs:
-        code = await asyncio.to_thread(_send_one, sub, payload)
+        code = await asyncio.to_thread(_send_one, sub, payload, subject)
         to = f"{names.get(sub.user_id, '?')} ({sub.device or 'device'})"
         if code is None:
             count += 1
