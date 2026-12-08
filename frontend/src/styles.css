@@ -204,6 +204,8 @@ h2 { font-size: 16px; }
 @media (max-width: 1280px) { .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .stat-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 720px) { .stat-grid.three { grid-template-columns: minmax(0, 1fr); } }
+.stat-grid.five { display: flex; flex-wrap: wrap; }
+.stat-grid.five > * { flex: 1 1 150px; min-width: 0; }
 
 /* Status board: status summary (left) + status map (right) */
 .sb-layout { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0; }

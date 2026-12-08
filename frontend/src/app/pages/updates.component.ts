@@ -9,6 +9,14 @@ import { MonitorStore } from '../core/monitor-store.service';
 import { ProjectPickComponent } from '../shared/project-pick.component';
 
 type State = 'new' | 'behind' | 'ok' | 'failed' | 'waiting' | 'paused';
+
+export function watchState(m: Monitor): State {
+  if (!m.active) return 'paused';
+  if (m.status === 'down') return 'failed';
+  if (!m.watch_value) return 'waiting';
+  if (m.watch_value !== m.watch_seen) return 'new';
+  return m.watch_behind ? 'behind' : 'ok';
+}
 const LABEL: Record<State, string> = {
   new: 'Changed', behind: 'Update available', ok: 'Up to date', failed: 'Check failed', waiting: 'Not checked yet', paused: 'Paused',
 };
@@ -91,7 +99,7 @@ export class UpdatesComponent {
 
   watchers = computed(() => this.store.monitors()
     .filter((m) => WATCH_TYPES.includes(m.type) && this.store.inScope(m.project_id))
-    .map((m) => ({ m, state: this.state(m) })));
+    .map((m) => ({ m, state: watchState(m) })));
 
   shown = computed(() => {
     const q = this.query().trim().toLowerCase();
@@ -102,14 +110,6 @@ export class UpdatesComponent {
       .filter((w) => !q || `${w.m.name} ${w.m.target}`.toLowerCase().includes(q))
       .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.m.name.localeCompare(b.m.name));
   });
-
-  private state(m: Monitor): State {
-    if (!m.active) return 'paused';
-    if (m.status === 'down') return 'failed';
-    if (!m.watch_value) return 'waiting';
-    if (m.watch_value !== m.watch_seen) return 'new';
-    return m.watch_behind ? 'behind' : 'ok';
-  }
 
   /** Digests are long; show the start like docker does */
   short(v: string | null | undefined): string {

@@ -6,8 +6,9 @@ import { EMPTY, catchError, concatMap, exhaustMap, from, switchMap, timer, toArr
 import { ApiService } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
 import { ConfirmService } from '../core/confirm.service';
-import { DashboardData, Monitor, MonitorStatus } from '../core/models';
+import { DashboardData, Monitor, MonitorStatus, VmJob, WATCH_TYPES } from '../core/models';
 import { MonitorStore } from '../core/monitor-store.service';
+import { watchState } from './updates.component';
 import { toEvents } from '../shared/activity';
 import { HeartbeatBarComponent } from '../shared/heartbeat-bar.component';
 import { IconComponent } from '../shared/icon.component';
@@ -145,7 +146,7 @@ const PAGE = 25;
     </div>
 
     @if (store.summary(); as s) {
-      <div class="stat-grid three">
+      <div class="stat-grid" [class.five]="showJobs()">
         <div class="stat-tile" [class.warn]="uptime() !== null && uptime()! < 99.9">
           <div class="st-label"><span class="st-ico emerald"><app-icon name="activity" [size]="15" /></span>Uptime</div>
           <div class="st-value">@if (uptime() === null) { -- } @else { {{ uptime() | number: '1.2-2' }}<small>%</small> }</div>
@@ -163,6 +164,20 @@ const PAGE = 25;
             <app-icon class="st-go" name="arrow" [size]="14" /></div>
           <div class="st-value">{{ data()?.incident_count ?? 0 }}</div>
           <div class="st-sub">{{ rangeText() }} &middot; {{ openNow() }} open now</div>
+        </a>
+        @if (showJobs()) {
+          <a class="stat-tile link" routerLink="/automation/jobs" [class.bad]="jobStats().failed > 0">
+            <div class="st-label"><span class="st-ico indigo"><app-icon name="server" [size]="15" /></span>Jobs
+              <app-icon class="st-go" name="arrow" [size]="14" /></div>
+            <div class="st-value">{{ jobStats().total }}</div>
+            <div class="st-sub">{{ jobStats().ok }} ok &middot; {{ jobStats().failed }} failed &middot; {{ jobStats().running }} running</div>
+          </a>
+        }
+        <a class="stat-tile link" routerLink="/updates" [class.warn]="updateStats().look > 0" [class.bad]="updateStats().failed > 0">
+          <div class="st-label"><span class="st-ico emerald"><app-icon name="history" [size]="15" /></span>Updates
+            <app-icon class="st-go" name="arrow" [size]="14" /></div>
+          <div class="st-value">{{ updateStats().total }}</div>
+          <div class="st-sub">{{ updateStats().look }} need a look &middot; {{ updateStats().failed }} failed</div>
         </a>
       </div>
     }
@@ -355,6 +370,26 @@ export class DashboardComponent {
   });
 
   scoped = computed(() => this.store.monitors().filter((m) => this.store.inScope(m.project_id)));
+  updateStats = computed(() => {
+    const states = this.scoped().filter((m) => WATCH_TYPES.includes(m.type)).map(watchState);
+    return {
+      total: states.length,
+      look: states.filter((s) => s === 'new' || s === 'behind').length,
+      failed: states.filter((s) => s === 'failed').length,
+    };
+  });
+  showJobs = computed(() => this.auth.isAdmin() || this.auth.has('automation'));
+  private jobs = signal<VmJob[]>([]);
+  jobStats = computed(() => {
+    const js = this.jobs().filter((j) => j.enabled && (j.project_id == null || this.store.inScope(j.project_id)));
+    const running = js.filter((j) => j.running || j.status === 'running').length;
+    return {
+      total: js.length,
+      running,
+      failed: js.filter((j) => !j.running && j.status === 'failed').length,
+      ok: js.filter((j) => !j.running && j.status === 'ok').length,
+    };
+  });
   mapProjects = computed(() => this.store.projects().filter((p) => this.store.inScope(p.id)));
   openNow = computed(() =>
     this.store.scope() === null
@@ -620,6 +655,12 @@ export class DashboardComponent {
         takeUntilDestroyed(),
       )
       .subscribe((d) => this.data.set(d));
+    toObservable(this.showJobs)
+      .pipe(
+        switchMap((on) => (on ? tick.pipe(exhaustMap(() => this.api.vmJobs().pipe(catchError(() => EMPTY)))) : EMPTY)),
+        takeUntilDestroyed(),
+      )
+      .subscribe((list) => this.jobs.set(list));
   }
 
   parentOf(m: Monitor): Monitor | null {
