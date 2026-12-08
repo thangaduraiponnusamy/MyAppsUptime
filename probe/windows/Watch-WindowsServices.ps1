@@ -12,6 +12,7 @@
 .Example
   .\Watch-WindowsServices.ps1 -PushUrl "https://uptime.example.com/api/public/push/<token>" -Services 'vstsagent.*','com.docker.service'
 #>
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$PushUrl,
     # service names, wildcards allowed; each name must match at least one service
@@ -39,9 +40,10 @@ if ($Uninstall) {
     return
 }
 
-$PushUrl = ($PushUrl -split '\?', 2)[0]
+# the URL often arrives with line breaks when copied from the wrapped box on the monitor page
+$PushUrl = (($PushUrl -replace '\s', '') -split '\?', 2)[0]
 if ($PushUrl -notmatch '^https?://[^\s''"]+/api/public/push/[A-Za-z0-9_-]+$') {
-    throw 'PushUrl must be the push URL of the monitor, like https://<host>/api/public/push/<token>'
+    throw "PushUrl must be the push URL of the monitor in quotes, like `"https://<host>/api/public/push/<token>`". Got: '$PushUrl'"
 }
 
 if ($Install) {

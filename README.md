@@ -452,6 +452,7 @@ Screenshots of the real app are in [Screenshots](#screenshots).
 | `preview/` | Static sample pages and screenshots |
 | `branding/` | Logo files (SVG) and brand sheet |
 | `probe/` | Probe for private locations |
+| `probe/windows/` | Script that alerts when a Windows service (Docker Desktop, Azure DevOps agent) stops. See [docs/USAGE.md](docs/USAGE.md#windows-services-azure-devops-agent-docker) |
 | `e2e/` | Browser tests (Playwright) |
 | `docs/USAGE.md` | How to use the app |
 | `docs/architecture.drawio` | Architecture diagram (open in draw.io) |

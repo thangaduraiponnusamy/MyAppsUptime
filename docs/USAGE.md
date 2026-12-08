@@ -201,9 +201,46 @@ Alert when a Windows service such as the Azure DevOps agent (`vstsagent.*`) or D
 | Machine off, network down or task stopped | DOWN after the interval (no push) |
 
 - The task runs every minute and at startup as SYSTEM.
-- Other services: add `-Services 'vstsagent.*','com.docker.service'` (Docker Desktop) or any service name; wildcards work.
+- Default services: `vstsagent.*` and `docker`. Pick others with `-Services`; wildcards work.
 - Test once without installing: run it without `-Install`.
 - Remove: `.\Watch-WindowsServices.ps1 -Uninstall`.
+
+**Docker Desktop only** (one Push monitor per machine):
+
+```powershell
+Set-Service com.docker.service -StartupType Automatic
+Start-Service com.docker.service
+.\Watch-WindowsServices.ps1 -PushUrl "https://<host>/api/public/push/<token>" -Services 'com.docker.service' -Install
+```
+
+Also turn on **Docker Desktop > Settings > General > Start Docker Desktop when you sign in**. Containers run only while a user is signed in.
+
+Find the service name on a machine:
+
+```powershell
+Get-Service | Where-Object { $_.Name -like '*docker*' -or $_.DisplayName -like '*docker*' } | Select-Object Name, DisplayName, Status
+```
+
+| Docker | Service name |
+|---|---|
+| Docker Desktop | `com.docker.service` |
+| Docker Engine | `docker` |
+
+**Check the task**: Task Scheduler (run as Administrator) > **Task Scheduler Library** (top folder) > **MyAppsUptime service watch**. Or:
+
+```powershell
+Get-ScheduledTask -TaskName 'MyAppsUptime service watch' | Get-ScheduledTaskInfo | Select-Object LastRunTime, LastTaskResult, NextRunTime
+```
+
+`LastTaskResult` `0` = last run worked.
+
+| Problem | Fix |
+|---|---|
+| `PushUrl must be the push URL ...` | Put the URL in double quotes after `-PushUrl`, on the same line |
+| `positional parameter cannot be found` | Remove extra words (for example a folder path) from the command |
+| `docker (not found)` | The machine has Docker Desktop: use `-Services 'com.docker.service'` |
+| `vstsagent.* (not found)` | No agent on this machine: set `-Services` to what it has |
+| Old agent service shows Stopped / Disabled | Remove it: `sc.exe delete "<service name>"` (as Administrator) |
 
 ## 5. Incidents
 
