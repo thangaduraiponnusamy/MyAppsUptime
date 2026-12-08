@@ -30,6 +30,10 @@ const GROUP_OVER = 4;
 const WRAP = 4;
 const COLW = 200;
 const BAR = 90;
+// Project names in the left-to-right tree; the column widens to fit them
+const GROUP_CHARS = 40;
+// Average width of one character of a node name (12.5px, semi-bold)
+const CHAR_W = 7.6;
 // Top-down tree: the left-to-right layout turned on its side, scaled so names fit side by side
 const SX = 150 / ROW;
 const SY = 100 / COL;
@@ -101,7 +105,7 @@ const ORDER: Record<string, number> = { down: 0, blocked: 1, degraded: 2, mainte
                 <text y="43" text-anchor="middle" class="meta plain">{{ n.g.meta }}</text>
               } @else {
                 <g [attr.transform]="n.rot ? 'rotate(' + n.rot + ')' : null" [attr.text-anchor]="n.flip ? 'end' : null">
-                  <text [attr.x]="n.flip ? -18 : 18" y="-2" class="name">{{ label(n.g.name) }}</text>
+                  <text [attr.x]="n.flip ? -18 : 18" y="-2" class="name">{{ label(n.g.name, GROUP_CHARS) }}</text>
                   <text [attr.x]="n.flip ? -18 : 18" y="12" class="meta plain">{{ n.g.meta }}</text>
                 </g>
               }
@@ -144,6 +148,7 @@ export class StatusMapComponent {
   readonly ZOOM_MAX = ZOOM_MAX;
   readonly round = Math.round;
   readonly BAR = BAR;
+  readonly GROUP_CHARS = GROUP_CHARS;
   readonly RC = 2 * Math.PI * 15;
   readonly styles = [{ id: 'tree' as MapStyle, label: 'Tree' }, { id: 'top' as MapStyle, label: 'Tree (top down)' }, { id: 'circle' as MapStyle, label: 'Circle' }];
   style = signal<MapStyle>(this.styles.find((s) => s.id === localStorage.getItem(MAP_STYLE_KEY))?.id ?? 'tree');
@@ -292,6 +297,24 @@ export class StatusMapComponent {
     walk(root);
     // Top down swaps the axes: depth goes down, siblings go across
     const vert = this.top();
+    // Each column is as wide as its longest name, so long project names are not cut or covered by the links
+    const need: number[] = [];
+    if (!vert) {
+      for (const n of nodes) {
+        const text = n.g ? this.label(n.g.name, GROUP_CHARS) : n.m ? this.label(n.m.name) : n.sum ? n.sum.label : '';
+        need[n.depth] = Math.max(need[n.depth] ?? 0, 24 + text.length * CHAR_W);
+      }
+      let shift = 0;
+      const at: number[] = [];
+      for (let d = 0; d < need.length; d++) {
+        at[d] = shift;
+        shift += Math.max(0, (need[d] ?? 0) + 24 - COL);
+      }
+      for (const n of nodes) {
+        n.x += at[n.depth] ?? 0;
+        if (n.bus !== undefined) n.bus += at[n.depth] ?? 0;
+      }
+    }
     const pt = (x: number, y: number) => (vert ? `${PAD + (y - PAD) * SX + LABEL / 2} ${PAD + 24 + (x - X0) * SY}` : `${x} ${y}`);
     const linkCls = (k: MapNode) => (k.sum ? k.sum.cls : k.g ? k.g.cls : this.cls(k.m!));
     const worst = (ks: MapNode[]) => ks.map(linkCls).reduce((w, c) => ((ORDER[c] ?? 9) < (ORDER[w] ?? 9) ? c : w));
@@ -325,7 +348,8 @@ export class StatusMapComponent {
       for (const n of nodes) [n.x, n.y] = pt(n.x, n.y).split(' ').map(Number);
       return { nodes, links, matched: hits.size, grouped, width: rows * ROW * SX + LABEL, height: PAD + 24 + (deep - X0) * SY + 70 };
     }
-    return { nodes, links, matched: hits.size, grouped, width: deep + LABEL, height: rows * ROW + PAD + 10 };
+    return { nodes, links, matched: hits.size, grouped, width: Math.max(...nodes.map((n) => n.x + Math.max(LABEL, (need[n.depth] ?? 0) + 10))),
+      height: rows * ROW + PAD + 10 };
   });
 
   /** One node for many services: count, status mix as text and as a small bar */
@@ -471,8 +495,8 @@ export class StatusMapComponent {
     return m.status_since ? ` · ${short(m.status_since)}` : '';
   }
 
-  label(name: string): string {
-    return name.length > 22 ? name.slice(0, 21) + '…' : name;
+  label(name: string, max = 22): string {
+    return name.length > max ? name.slice(0, max - 1) + '…' : name;
   }
 
   open(n: MapNode): void {
