@@ -144,6 +144,9 @@ const emptyChannel = (): Channel => ({
       <p class="muted">Get {{ auth.onMaster() ? 'your alerts' : 'down, up and warning alerts for your services' }} as browser notifications on this device.
         Needs HTTPS (or localhost).</p>
       <p>Status: <b>{{ pushLabels[pushState()] }}</b></p>
+      @if (pushState() === 'blocked') {
+        <small class="muted">To allow: click the icon left of the address bar > Notifications > Allow, then reload this page.</small>
+      }
       <div class="row">
         @if (pushState() === 'off') { <button class="btn primary" (click)="enablePush()">Enable</button> }
         @if (pushState() === 'on') {
@@ -154,7 +157,8 @@ const emptyChannel = (): Channel => ({
       </div>
       @if (pushState() === 'on') {
         <small class="muted">Send test goes through the server. Local test only checks that this browser can show notifications.
-          If neither shows: Windows Settings > System > Notifications - turn on the browser and turn off Do not disturb.</small>
+          If neither shows: Windows Settings > System > Notifications - turn on Google Chrome (or your browser) and turn off
+          Do not disturb / Focus assist. If only Local test shows, the network may block the browser's push service.</small>
       }
       @if (pushNotice()) { <p class="muted">{{ pushNotice() }}</p> }
     </section>
@@ -233,33 +237,44 @@ export class NotificationSettingsComponent {
 
   private async registration(): Promise<ServiceWorkerRegistration | undefined> {
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.isSecureContext) return undefined;
-    return navigator.serviceWorker.getRegistration('/');
+    // main.ts registers on page load; this page may open before that
+    const reg = await withTimeout(navigator.serviceWorker.getRegistration('/'), 5000, 'The service worker did not answer.');
+    return reg ?? withTimeout(navigator.serviceWorker.register('/sw.js', { scope: '/' }), 10000, 'The service worker could not be loaded.');
   }
 
   async refreshPush(): Promise<void> {
-    const reg = await this.registration();
-    if (!reg) return this.pushState.set('unsupported');
-    if (Notification.permission === 'denied') return this.pushState.set('blocked');
-    this.pushState.set((await reg.pushManager.getSubscription()) ? 'on' : 'off');
+    try {
+      const reg = await this.registration();
+      if (!reg) return this.pushState.set('unsupported');
+      if (Notification.permission === 'denied') return this.pushState.set('blocked');
+      const sub = await withTimeout(reg.pushManager.getSubscription(), 5000, 'The browser did not answer.');
+      this.pushState.set(sub && Notification.permission === 'granted' ? 'on' : 'off');
+    } catch (e: any) {
+      this.pushState.set('off');
+      this.pushNotice.set(errorText(e));
+    }
   }
 
   async enablePush(): Promise<void> {
-    if (!(await this.registration())) return;
     this.pushState.set('busy');
     this.pushNotice.set('');
     try {
+      if (!(await this.registration())) return void this.refreshPush();
       const permission = await withTimeout(Notification.requestPermission(), 60000,
         'No answer to the notification prompt. Allow notifications with the icon in the address bar, then try again.');
       if (permission !== 'granted') return void this.refreshPush();
       const reg = await withTimeout(navigator.serviceWorker.ready, 10000, 'The service worker is not active. Reload the page and try again.');
-      const { public_key } = await firstValueFrom(this.api.pushKey());
-      const old = await reg.pushManager.getSubscription();
-      if (old) await old.unsubscribe();  // it may belong to an older server key
+      const { public_key } = await withTimeout(firstValueFrom(this.api.pushKey()), 15000, 'The server did not answer.');
+      const old = await withTimeout(reg.pushManager.getSubscription(), 5000, 'The browser did not answer.');
+      if (old) {  // it may belong to an older server key; also drop it on the server
+        await withTimeout(firstValueFrom(this.api.pushUnsubscribe(old.endpoint)), 15000, '').catch(() => undefined);
+        await withTimeout(old.unsubscribe(), 10000, '').catch(() => undefined);
+      }
       const sub = await withTimeout(
         reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(public_key) }), 20000,
         'The browser push service did not answer. In Brave turn on "Use Google services for push messaging"; company networks may block it.');
-      await firstValueFrom(this.api.pushSubscribe(sub.toJSON()));
-      this.pushNotice.set('Push is on for this device.');
+      await withTimeout(firstValueFrom(this.api.pushSubscribe(sub.toJSON())), 15000, 'The server did not answer.');
+      this.pushNotice.set('Push is on for this device. Click Send test to check it.');
     } catch (e: any) {
       this.pushNotice.set(errorText(e));
     }
@@ -267,32 +282,49 @@ export class NotificationSettingsComponent {
   }
 
   async disablePush(): Promise<void> {
-    const sub = await (await this.registration())?.pushManager.getSubscription();
-    if (!sub) return void this.refreshPush();
     this.pushState.set('busy');
     try {
-      await firstValueFrom(this.api.pushUnsubscribe(sub.endpoint));
-      await sub.unsubscribe();
-      this.pushNotice.set('Push is off for this device.');
+      const sub = await (await this.registration())?.pushManager.getSubscription();
+      if (sub) {
+        await withTimeout(firstValueFrom(this.api.pushUnsubscribe(sub.endpoint)), 15000, 'The server did not answer.');
+        await withTimeout(sub.unsubscribe(), 10000, 'The browser did not answer.');
+        this.pushNotice.set('Push is off for this device.');
+      }
     } catch (e: any) {
       this.pushNotice.set(errorText(e));
     }
     this.refreshPush();
   }
 
-  testPush(): void {
+  async testPush(): Promise<void> {
     this.pushNotice.set('Sending test...');
-    this.api.pushTest().subscribe({
-      next: (r) => this.pushNotice.set(r.sent ? 'Test sent. Nothing shown? Try Local test.' : `Not sent: ${r.errors.join(', ')}`),
-      error: (e) => this.pushNotice.set(errorText(e)),
-    });
+    try {
+      const sub = await (await this.registration())?.pushManager.getSubscription();
+      const r = await firstValueFrom(this.api.pushTest(sub?.endpoint ?? ''));
+      const here = r.results.find((x) => x.this_device);
+      if (r.this_device === false) {
+        this.pushNotice.set('This device is not registered on the server. Click Disable, then Enable.');
+      } else if (here && !here.ok) {
+        this.pushNotice.set(`Push service refused it (${here.error || 'HTTP ' + here.status}). Click Disable, then Enable.`);
+      } else {
+        const list = r.results.map((x) => `${x.device}${x.this_device ? ' (this device)' : ''}: ${x.ok ? 'sent' : x.error}`).join('; ');
+        this.pushNotice.set(`Push service: ${list}. Nothing shown within a minute? See the hints above and try Local test.`);
+      }
+    } catch (e: any) {
+      this.pushNotice.set(errorText(e));
+    }
   }
 
   async localTest(): Promise<void> {
-    const reg = await this.registration();
-    if (!reg) return;
-    await reg.showNotification('MyAppsUptime', { body: 'Local test: this browser can show notifications.', tag: 'local-test' });
-    this.pushNotice.set('Local test shown. If you see nothing, notifications are blocked in Windows or the browser.');
+    try {
+      const reg = await this.registration();
+      if (!reg) return;
+      await withTimeout(reg.showNotification('MyAppsUptime', { body: 'Local test: this browser can show notifications.', tag: 'local-test' }),
+        5000, 'The browser did not show it.');
+      this.pushNotice.set('Local test shown. If you see nothing, notifications are blocked in Windows or the browser.');
+    } catch (e: any) {
+      this.pushNotice.set(errorText(e));
+    }
   }
 
   load(): void {

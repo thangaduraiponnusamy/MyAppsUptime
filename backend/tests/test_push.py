@@ -55,7 +55,10 @@ def test_key_and_subscription(client, su, monkeypatch):
         rows = db.query(PushSubscription).filter_by(endpoint_hash=push.endpoint_hash("https://push.example.com/admin-1")).all()
         assert len(rows) == 1 and rows[0].endpoint == "https://push.example.com/admin-1"
 
-    assert client.post("/api/push/test", headers=su).json() == {"sent": 1, "errors": []}
+    body = client.post("/api/push/test", headers=su).json()
+    assert body["sent"] == 1 and body["errors"] == [] and body["this_device"] is None
+    assert body["results"] == [{"device": body["results"][0]["device"], "status": 201, "ok": True, "error": "",
+                                "this_device": False}]
     assert sent[-1][0] == "https://push.example.com/admin-1" and '"url": "/settings/notifications"' in sent[-1][1]
 
     events = client.get("/api/audit", headers=su).json()
@@ -99,7 +102,9 @@ def test_errors_are_masked(client, su, monkeypatch):
     fake_push(monkeypatch, fail=lambda e: 500)
     subscribe(client, su, "https://push.example.com/secret-token-123")
     body = client.post("/api/push/test", headers=su).json()
-    assert body == {"sent": 0, "errors": ["Push: HTTP 500"]}
+    assert body["sent"] == 0 and body["errors"] == ["Push: HTTP 500"]
+    assert body["results"][0]["status"] == 500 and not body["results"][0]["ok"]
+    assert "secret-token" not in str(body)
     client.request("DELETE", "/api/push/subscribe", json={"endpoint": "https://push.example.com/secret-token-123"}, headers=su)
 
 
@@ -107,7 +112,41 @@ def test_private_endpoints_are_not_called(monkeypatch):
     called = []
     monkeypatch.setattr(push, "webpush", lambda **k: called.append(k))
     sub = PushSubscription(endpoint="https://127.0.0.1/x", keys="{}")
-    assert push._send_one(sub, {}) == 0 and called == []
+    assert push._send_one(sub, {}) == (False, 0) and called == []
+
+
+def test_send_options(monkeypatch):
+    called = []
+
+    class Resp:
+        status_code = 201
+
+    monkeypatch.setattr(push, "webpush", lambda **k: called.append(k) or Resp())
+    monkeypatch.setattr(push, "check_endpoint", lambda endpoint: None)
+    sub = PushSubscription(endpoint="https://push.example.com/x", keys='{"p256dh": "a", "auth": "b"}')
+    assert push._send_one(sub, {"title": "t"}) == (True, 201)
+    k = called[0]
+    assert k["ttl"] > 0 and k["content_encoding"] == "aes128gcm" and k["headers"]["Urgency"] == "high"
+    assert isinstance(k["data"], str) and '"title": "t"' in k["data"]
+
+
+def test_test_reports_this_device_and_removes_gone(client, su, monkeypatch):
+    sent = fake_push(monkeypatch, fail=lambda e: 404 if e.endswith("/old") else None)
+    subscribe(client, su, "https://push.example.com/old")
+    subscribe(client, su, "https://push.example.com/pc")
+    body = client.post("/api/push/test", json={"endpoint": "https://push.example.com/pc"}, headers=su).json()
+    assert body["sent"] == 1 and body["this_device"] is True
+    by_status = {r["status"]: r for r in body["results"]}
+    assert by_status[201]["this_device"] and by_status[201]["ok"]
+    assert by_status[404]["error"] == "Device unsubscribed" and not by_status[404]["this_device"]
+    assert [s[0] for s in sent] == ["https://push.example.com/pc"]
+    with tenancy.session_for(MAIN) as db:  # 404 = gone, removed
+        assert db.query(PushSubscription).filter_by(endpoint_hash=push.endpoint_hash("https://push.example.com/old")).count() == 0
+
+    # the browser still has a subscription the server does not know
+    body = client.post("/api/push/test", json={"endpoint": "https://push.example.com/other"}, headers=su).json()
+    assert body["this_device"] is False
+    client.request("DELETE", "/api/push/subscribe", json={"endpoint": "https://push.example.com/pc"}, headers=su)
 
 
 def test_vapid_subject(monkeypatch):

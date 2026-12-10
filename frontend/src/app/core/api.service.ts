@@ -8,6 +8,10 @@ import {
 } from './models';
 
 type Range = { hours?: number; start?: string; end?: string; project_id?: number[] };
+export type PushTestResult = {
+  sent: number; errors: string[]; this_device: boolean | null;
+  results: { device: string; status: number; ok: boolean; error: string; this_device: boolean }[];
+};
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -61,7 +65,7 @@ export class ApiService {
   pushKey() { return this.http.get<{ public_key: string }>(`${this.base}/push/key`); }
   pushSubscribe(body: PushSubscriptionJSON) { return this.http.post<void>(`${this.base}/push/subscribe`, body); }
   pushUnsubscribe(endpoint: string) { return this.http.delete<void>(`${this.base}/push/subscribe`, { body: { endpoint } }); }
-  pushTest() { return this.http.post<{ sent: number; errors: string[] }>(`${this.base}/push/test`, {}); }
+  pushTest(endpoint = '') { return this.http.post<PushTestResult>(`${this.base}/push/test`, { endpoint }); }
 
   projects() { return this.http.get<Project[]>(`${this.base}/projects`); }
   createProject(body: Project) { return this.http.post<Project>(`${this.base}/projects`, body); }

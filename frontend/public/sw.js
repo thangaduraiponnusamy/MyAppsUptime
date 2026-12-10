@@ -35,21 +35,29 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('push', (event) => {
+  // Always show something: Chrome may drop push for sites that receive pushes without a notification.
   let data = {};
   try {
     data = event.data ? event.data.json() : {};
   } catch (e) {
-    data = { body: event.data ? event.data.text() : '' };
+    try { data = { body: event.data.text() }; } catch (e2) { data = {}; }
+  }
+  if (!data || typeof data !== 'object') data = { body: String(data || '') };
+  const title = String(data.title || 'MyAppsUptime');
+  const options = {
+    body: String(data.body || ''),
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    requireInteraction: !!data.require_interaction,
+    data: { url: data.url || '/' },
+  };
+  if (data.tag) {
+    options.tag = String(data.tag);
+    options.renotify = true;  // with the same tag Chrome otherwise replaces the old one silently
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || 'MyAppsUptime', {
-      body: data.body || '',
-      tag: data.tag || undefined,
-      renotify: !!data.tag,  // with the same tag Chrome otherwise replaces the old one silently
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      data: { url: data.url || '/' },
-    })
+    self.registration.showNotification(title, options)
+      .catch(() => self.registration.showNotification(title, { body: options.body, data: options.data }))
   );
 });
 

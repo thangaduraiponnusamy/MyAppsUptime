@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, Field
 from pywebpush import WebPushException, webpush
 from sqlalchemy import delete, select
 
@@ -25,6 +26,7 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/push")
 PUSH_STATUSES = ("down", "up", "warning")
+PUSH_TTL = max(int(os.getenv("PUSH_TTL", "3600") or 3600), 60)
 _keys: dict | None = None
 
 
@@ -76,30 +78,32 @@ def check_endpoint(endpoint: str) -> None:
     guard_host(host, 443, TargetPolicy())
 
 
-def _send_one(sub: PushSubscription, payload: dict, subject: str = "") -> int | None:
-    """Send one message. Returns the HTTP status of a failed send, None when it worked."""
+def _send_one(sub: PushSubscription, payload: dict, subject: str = "") -> tuple[bool, int]:
+    """Send one message. Returns (worked, HTTP status from the push service; 0 = not sent)."""
     keys = vapid_keys()
     try:
         check_endpoint(sub.endpoint)
-        webpush(subscription_info={"endpoint": sub.endpoint, "keys": json.loads(sub.keys or "{}")},
-                data=json.dumps(payload), vapid_private_key=keys["private_key"],
-                vapid_claims={"sub": subject or vapid_subject()}, ttl=3600, timeout=10,
-                headers={"Urgency": "high"})
+        # TTL must be > 0: with TTL 0 the push service drops the message when the device is idle
+        resp = webpush(subscription_info={"endpoint": sub.endpoint, "keys": json.loads(sub.keys or "{}")},
+                       data=json.dumps(payload), vapid_private_key=keys["private_key"],
+                       vapid_claims={"sub": subject or vapid_subject()}, content_encoding="aes128gcm",
+                       ttl=PUSH_TTL, timeout=10, headers={"Urgency": "high"})
     except WebPushException as exc:
         code = exc.response.status_code if exc.response is not None else 0
         log.warning("Push to %s failed: HTTP %s %s", urlsplit(sub.endpoint).hostname, code,
                     (getattr(exc.response, "text", "") or "")[:200])
-        return code
+        return False, code
     except (Blocked, OSError, ValueError) as exc:
         log.info("Push to %s skipped: %s", urlsplit(sub.endpoint).hostname, type(exc).__name__)
-        return 0
-    return None
+        return False, 0
+    return True, getattr(resp, "status_code", 201)
 
 
-async def send_to(tenant: str, user_ids: set[int] | None, payload: dict,
-                  sent: list[dict] | None = None) -> tuple[int, list[str]]:
+async def send_to(tenant: str, user_ids: set[int] | None, payload: dict, sent: list[dict] | None = None,
+                  results: list[dict] | None = None) -> tuple[int, list[str]]:
     """Send to the subscriptions of these users (None = all). Gone subscriptions (404/410) are removed."""
     sent = [] if sent is None else sent
+    results = [] if results is None else results
     with tenancy.session_for(tenant) as db:
         query = select(PushSubscription)
         if user_ids is not None:
@@ -109,17 +113,20 @@ async def send_to(tenant: str, user_ids: set[int] | None, payload: dict,
         subject = vapid_subject(notifier.server_url(get_setting(db, "general")))
     count, errors, gone = 0, [], []
     for sub in subs:
-        code = await asyncio.to_thread(_send_one, sub, payload, subject)
+        ok, code = await asyncio.to_thread(_send_one, sub, payload, subject)
         to = f"{names.get(sub.user_id, '?')} ({sub.device or 'device'})"
-        if code is None:
+        if ok:
             count += 1
-            sent.append({"channel": "push", "to": to, "error": ""})
+            error = ""
         elif code in (404, 410):
             gone.append(sub.id)
-            sent.append({"channel": "push", "to": to, "error": "Device unsubscribed"})
+            error = "Device unsubscribed"
         else:
             errors.append(f"Push: HTTP {code}" if code else "Push: failed")
-            sent.append({"channel": "push", "to": to, "error": f"HTTP {code}" if code else "failed"})
+            error = f"HTTP {code}" if code else "failed"
+        sent.append({"channel": "push", "to": to, "error": error})
+        results.append({"hash": sub.endpoint_hash, "device": sub.device or "device", "status": code,
+                        "ok": ok, "error": error})
     if gone:
         with tenancy.session_for(tenant) as db:
             db.execute(delete(PushSubscription).where(PushSubscription.id.in_(gone)))
@@ -147,7 +154,7 @@ async def notify_monitor(tenant: str, monitor_id: int, alert,
             return 0, []
         users = allowed_users(db, m)
     payload = {"title": alert.title, "body": alert.message or "", "tag": f"monitor-{monitor_id}",
-               "url": f"/monitors/{monitor_id}"}
+               "url": f"/monitors/{monitor_id}", "require_interaction": alert.status == "down"}
     return await send_to(tenant, users, payload, sent)
 
 
@@ -192,12 +199,22 @@ def unsubscribe(body: PushSubscribeIn, request: Request, user: Principal = Depen
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+class PushTestIn(BaseModel):
+    endpoint: str = Field(default="", max_length=1000)
+
+
 @router.post("/test")
-async def test(user: Principal = Depends(require_user)):
+async def test(body: PushTestIn | None = None, user: Principal = Depends(require_user)):
+    """Send a test to the user's devices; reports the push service status per device."""
     _own(user)
     payload = {"title": "MyAppsUptime test", "body": "Push notifications work on this device.",
-               "tag": "test", "url": "/settings/notifications"}
-    sent, errors = await send_to(user.tenant, {user.id}, payload)
-    if not sent and not errors:
+               "tag": "test", "url": "/settings/notifications", "require_interaction": True}
+    results: list[dict] = []
+    sent, errors = await send_to(user.tenant, {user.id}, payload, results=results)
+    if not results:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No device is subscribed")
-    return {"sent": sent, "errors": errors}
+    mine = endpoint_hash(body.endpoint) if body and body.endpoint else ""
+    for r in results:
+        r["this_device"] = r.pop("hash") == mine
+    return {"sent": sent, "errors": errors, "results": results,
+            "this_device": any(r["this_device"] for r in results) if mine else None}

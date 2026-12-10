@@ -313,8 +313,10 @@ When the app address is set, DOWN alerts get two more buttons:
 |---|---|
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Created once in `/data/vapid.json` - back it up |
 | `VAPID_SUBJECT` | The https App URL (Settings > General); Apple rejects `mailto:...@localhost` |
+| `PUSH_TTL` | `3600` seconds the push service keeps a message for an offline device (min 60) |
 
 - Push needs HTTPS (or `localhost`).
+- Nothing shows on Windows? Windows Settings > System > Notifications: turn on the browser, turn off Do not disturb / Focus assist. Send test shows the push service answer per device.
 - You get alerts only for monitors you can see. Snooze and maintenance apply.
 
 ## 7. Maintenance windows
